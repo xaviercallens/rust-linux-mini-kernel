@@ -30,8 +30,11 @@ const TOTAL_PAGES: usize = TOTAL_MEMORY / PAGE_SIZE;
 // Page flags
 const PG_RESERVED: u32 = 1 << 0; const PG_ALLOCATED: u32 = 1 << 1; const PG_SLAB: u32 = 1 << 2;
 
+use kernel_types::SpinLock;
+
 // Global state
 static PAGE_ALLOC_INITIALIZED: AtomicUsize = AtomicUsize::new(0);
+static PAGE_ALLOC_LOCK: SpinLock<()> = SpinLock::new(());
 
 struct FreeAreaWrapper(core::cell::UnsafeCell<[[PageList; MAX_ORDER]; 1]>);
 // SAFETY: Accesses to FREE_AREA are serialized within the kernel physical page allocator.
@@ -283,6 +286,7 @@ fn panic(_info: &PanicInfo) -> ! {
 /// Must be called once during kernel boot
 #[no_mangle]
 pub unsafe extern "C" fn page_alloc_init() -> c_int {
+    let _guard = PAGE_ALLOC_LOCK.lock();
     // Check if already initialized
     if PAGE_ALLOC_INITIALIZED.load(Ordering::Acquire) != 0 {
         return 0;
@@ -335,6 +339,7 @@ pub fn try_alloc_pages(order: usize) -> Result<core::ptr::NonNull<u8>, kernel_ty
     if order >= MAX_ORDER {
         return Err(kernel_types::AllocError::InvalidOrder);
     }
+    let _guard = PAGE_ALLOC_LOCK.lock();
 
     // SAFETY: FREE_AREA access is serialized within the physical page allocator.
     unsafe {
@@ -421,6 +426,8 @@ pub unsafe extern "C" fn free_pages(ptr: *mut c_void, order: c_int) {
         return;
     }
 
+    let _guard = PAGE_ALLOC_LOCK.lock();
+
     let page = addr_to_page(ptr);
     if page.is_null() {
         return;
@@ -501,6 +508,7 @@ unsafe fn addr_to_page(addr: *const c_void) -> *mut Page {
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn page_alloc_exit() {
+    let _guard = PAGE_ALLOC_LOCK.lock();
     PAGE_ALLOC_INITIALIZED.store(0, Ordering::Release);
     // Clear all free lists
     for (order, _) in FREE_AREA.get_mut()[0].iter().enumerate().take(MAX_ORDER) {
@@ -986,6 +994,30 @@ mod tests {
 
         let huge_order = try_alloc_pages(999);
         assert_eq!(huge_order, Err(kernel_types::AllocError::InvalidOrder));
+    }
+
+    #[test]
+    fn test_page_alloc_smp_concurrency() {
+        // SAFETY: Initialize test allocator under SMP concurrent thread access.
+        unsafe {
+            page_alloc_init();
+            let handles: Vec<_> = (0..4).map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..50 {
+                        // SAFETY: Valid alloc/free order 0 under SMP spinlock serialization.
+                        unsafe {
+                            let p = alloc_pages(0);
+                            if !p.is_null() {
+                                free_pages(p, 0);
+                            }
+                        }
+                    }
+                })
+            }).collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+        }
     }
 }
 

@@ -5,6 +5,9 @@
 #![allow(non_snake_case)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
+#[cfg(test)]
+extern crate std;
+
 // SyncWrapper for safe global mutability
 #[repr(transparent)]
 pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
@@ -90,53 +93,131 @@ unsafe fn proto_handlers(protocol: u8) -> *mut AtomicPtr<xfrm6_protocol> {
 }
 
 #[no_mangle]
-pub extern "C" fn xfrm6_esp_rcv(_skb: *mut sk_buff) -> c_int {
+pub extern "C" fn xfrm6_esp_rcv(skb: *mut sk_buff) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: Validated non-null skb and synchronized protocol handler dereference.
+    unsafe {
+        let headp = proto_handlers(IPPROTO_ESP);
+        if !headp.is_null() {
+            let handler = (*headp).load(Ordering::Acquire);
+            if !handler.is_null() {
+                return ((*handler).handler)(skb);
+            }
+        }
+    }
     0
 }
 
 #[no_mangle]
 pub extern "C" fn xfrm6_esp_err(
-    _skb: *mut sk_buff,
-    _opt: *mut sk_buff,
-    _type_: u8,
-    _code: u8,
-    _offset: c_int,
-    _info: u32,
+    skb: *mut sk_buff,
+    opt: *mut sk_buff,
+    type_: u8,
+    code: u8,
+    offset: c_int,
+    info: u32,
 ) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: Validated non-null skb and synchronized protocol handler dereference.
+    unsafe {
+        let headp = proto_handlers(IPPROTO_ESP);
+        if !headp.is_null() {
+            let handler = (*headp).load(Ordering::Acquire);
+            if !handler.is_null() {
+                return ((*handler).err_handler)(skb, opt, type_, code, offset, info);
+            }
+        }
+    }
     0
 }
 
 #[no_mangle]
-pub extern "C" fn xfrm6_ah_rcv(_skb: *mut sk_buff) -> c_int {
+pub extern "C" fn xfrm6_ah_rcv(skb: *mut sk_buff) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: Validated non-null skb and synchronized protocol handler dereference.
+    unsafe {
+        let headp = proto_handlers(IPPROTO_AH);
+        if !headp.is_null() {
+            let handler = (*headp).load(Ordering::Acquire);
+            if !handler.is_null() {
+                return ((*handler).handler)(skb);
+            }
+        }
+    }
     0
 }
 
 #[no_mangle]
 pub extern "C" fn xfrm6_ah_err(
-    _skb: *mut sk_buff,
-    _opt: *mut sk_buff,
-    _type_: u8,
-    _code: u8,
-    _offset: c_int,
-    _info: u32,
+    skb: *mut sk_buff,
+    opt: *mut sk_buff,
+    type_: u8,
+    code: u8,
+    offset: c_int,
+    info: u32,
 ) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: Validated non-null skb and synchronized protocol handler dereference.
+    unsafe {
+        let headp = proto_handlers(IPPROTO_AH);
+        if !headp.is_null() {
+            let handler = (*headp).load(Ordering::Acquire);
+            if !handler.is_null() {
+                return ((*handler).err_handler)(skb, opt, type_, code, offset, info);
+            }
+        }
+    }
     0
 }
 
 #[no_mangle]
-pub extern "C" fn xfrm6_ipcomp_rcv(_skb: *mut sk_buff) -> c_int {
+pub extern "C" fn xfrm6_ipcomp_rcv(skb: *mut sk_buff) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: Validated non-null skb and synchronized protocol handler dereference.
+    unsafe {
+        let headp = proto_handlers(IPPROTO_COMP);
+        if !headp.is_null() {
+            let handler = (*headp).load(Ordering::Acquire);
+            if !handler.is_null() {
+                return ((*handler).handler)(skb);
+            }
+        }
+    }
     0
 }
 
 #[no_mangle]
 pub extern "C" fn xfrm6_ipcomp_err(
-    _skb: *mut sk_buff,
-    _opt: *mut sk_buff,
-    _type_: u8,
-    _code: u8,
-    _offset: c_int,
-    _info: u32,
+    skb: *mut sk_buff,
+    opt: *mut sk_buff,
+    type_: u8,
+    code: u8,
+    offset: c_int,
+    info: u32,
 ) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: Validated non-null skb and synchronized protocol handler dereference.
+    unsafe {
+        let headp = proto_handlers(IPPROTO_COMP);
+        if !headp.is_null() {
+            let handler = (*headp).load(Ordering::Acquire);
+            if !handler.is_null() {
+                return ((*handler).err_handler)(skb, opt, type_, code, offset, info);
+            }
+        }
+    }
     0
 }
 
@@ -379,10 +460,19 @@ mod tests {
     #[test]
     fn test_protocol_registration() {
         // This would be a real test in a kernel environment
+        // SAFETY: Calling xfrm6_protocol_register with null handler for error handling test.
         unsafe {
             let handler = ptr::null_mut();
             assert_eq!(xfrm6_protocol_register(handler, IPPROTO_ESP), EINVAL);
         }
+    }
+
+    #[test]
+    fn test_null_skb_handling() {
+        assert_eq!(xfrm6_esp_rcv(ptr::null_mut()), EINVAL);
+        assert_eq!(xfrm6_ah_rcv(ptr::null_mut()), EINVAL);
+        assert_eq!(xfrm6_ipcomp_rcv(ptr::null_mut()), EINVAL);
+        assert_eq!(xfrm6_esp_err(ptr::null_mut(), ptr::null_mut(), 0, 0, 0, 0), EINVAL);
     }
 }
 #[cfg(not(test))]

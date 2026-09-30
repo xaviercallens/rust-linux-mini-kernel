@@ -68,8 +68,11 @@ impl KmemCache {
     }
 }
 
+use kernel_types::SpinLock;
+
 // Global state
 static SLAB_INITIALIZED: AtomicUsize = AtomicUsize::new(0);
+static SLAB_LOCK: SpinLock<()> = SpinLock::new(());
 struct KmallocCachesWrapper(core::cell::UnsafeCell<[KmemCache; NUM_CACHES]>);
 // SAFETY: Access to KMALLOC_CACHES is synchronized by the slab allocator.
 unsafe impl Sync for KmallocCachesWrapper {}
@@ -111,6 +114,7 @@ fn panic(_info: &PanicInfo) -> ! {
 /// Must be called after page_alloc_init
 #[no_mangle]
 pub unsafe extern "C" fn slab_init() -> c_int {
+    let _guard = SLAB_LOCK.lock();
     if SLAB_INITIALIZED.load(Ordering::Acquire) != 0 {
         return 0;
     }
@@ -199,6 +203,8 @@ pub fn try_kmalloc(size: usize) -> Result<core::ptr::NonNull<u8>, kernel_types::
         return Err(kernel_types::AllocError::InvalidSize);
     }
 
+    let _guard = SLAB_LOCK.lock();
+
     // Find appropriate cache
     let mut cache_idx = 0;
     for (i, _) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
@@ -281,6 +287,8 @@ pub unsafe extern "C" fn kfree(ptr: *mut c_void) {
         return;
     }
 
+    let _guard = SLAB_LOCK.lock();
+
     // Find which cache this object belongs to
     for (i, _) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
         let cache = &mut KMALLOC_CACHES.get_mut()[i] as *mut KmemCache;
@@ -336,6 +344,7 @@ pub unsafe extern "C" fn kmem_cache_stat(cache_idx: c_int) -> c_int {
         return -1;
     }
 
+    let _guard = SLAB_LOCK.lock();
     let cache = &KMALLOC_CACHES.get_ref()[cache_idx as usize];
     cache.allocated_objects as c_int
 }
@@ -345,6 +354,7 @@ pub unsafe extern "C" fn kmem_cache_stat(cache_idx: c_int) -> c_int {
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn slab_exit() {
+    let _guard = SLAB_LOCK.lock();
     if SLAB_INITIALIZED.load(Ordering::Acquire) == 0 {
         return;
     }
@@ -1274,6 +1284,30 @@ mod tests {
             // Oversized (> KMALLOC_MAX_SIZE)
             let over_res = try_kmalloc(KMALLOC_MAX_SIZE + 1);
             assert_eq!(over_res, Err(kernel_types::AllocError::InvalidSize));
+        }
+    }
+
+    #[test]
+    fn test_slab_smp_concurrency() {
+        // SAFETY: Initialize test allocator under SMP concurrent thread access.
+        unsafe {
+            slab_init();
+            let handles: Vec<_> = (0..4).map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..50 {
+                        // SAFETY: Valid kmalloc/kfree under SMP spinlock serialization.
+                        unsafe {
+                            let p = kmalloc(64);
+                            if !p.is_null() {
+                                kfree(p);
+                            }
+                        }
+                    }
+                })
+            }).collect();
+            for h in handles {
+                h.join().unwrap();
+            }
         }
     }
 }

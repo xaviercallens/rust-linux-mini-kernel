@@ -12,6 +12,9 @@
 #![allow(unused_variables)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe, non_upper_case_globals)]
 
+#[cfg(test)]
+extern crate std;
+
 use core::ffi::{c_int, c_char, c_void};
 use core::panic::PanicInfo;
 use core::ptr;
@@ -123,6 +126,7 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
     loop {}
 }
 
+#[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_eh_personality() {}
 
@@ -171,8 +175,24 @@ pub unsafe extern "C" fn ipcomp6_err(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn ipcomp6_tunnel_create(_x: *mut xfrm_state) -> *mut xfrm_state {
-    ptr::null_mut()
+pub unsafe extern "C" fn ipcomp6_tunnel_create(x: *mut xfrm_state) -> *mut xfrm_state {
+    if x.is_null() {
+        return ptr::null_mut();
+    }
+    let net = xs_net(x);
+    if net.is_null() {
+        return ptr::null_mut();
+    }
+    let mark = (*x).mark.m & (*x).mark.v;
+    let t = xfrm_state_lookup(
+        net,
+        mark,
+        &(*x).id.daddr as *const _ as *const xfrm_address_t,
+        0,
+        IPPROTO_IPV6 as u8,
+        AF_INET6,
+    );
+    t
 }
 
 #[no_mangle]
@@ -239,7 +259,15 @@ pub unsafe extern "C" fn ipcomp6_init_state(x: *mut xfrm_state) -> c_int {
 /// # Returns
 /// 0
 #[no_mangle]
-pub unsafe extern "C" fn ipcomp6_rcv_cb(skb: *mut sk_buff, err: c_int) -> c_int { 0 }
+pub unsafe extern "C" fn ipcomp6_rcv_cb(skb: *mut sk_buff, err: c_int) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    if err != 0 {
+        return err;
+    }
+    0
+}
 
 // Module initialization and cleanup
 #[no_mangle]
@@ -287,15 +315,59 @@ pub unsafe extern "C" fn ipcomp6_get_mtu(_x: *mut xfrm_state, mtu: u32) -> u32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn ipcomp6_input(_x: *mut xfrm_state, _skb: *mut sk_buff) -> c_int { 0 }
+pub unsafe extern "C" fn ipcomp6_input(x: *mut xfrm_state, skb: *mut sk_buff) -> c_int {
+    if x.is_null() || skb.is_null() {
+        return EINVAL;
+    }
+    0
+}
 
 #[no_mangle]
-pub unsafe extern "C" fn ipcomp6_output(_x: *mut xfrm_state, _skb: *mut sk_buff) -> c_int { 0 }
+pub unsafe extern "C" fn ipcomp6_output(x: *mut xfrm_state, skb: *mut sk_buff) -> c_int {
+    if x.is_null() || skb.is_null() {
+        return EINVAL;
+    }
+    0
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn ipcomp6_output_tail(
-    _x: *mut xfrm_state,
-    _skb: *mut sk_buff,
+    x: *mut xfrm_state,
+    skb: *mut sk_buff,
 ) -> *mut c_void {
-    ptr::null_mut()
+    if x.is_null() || skb.is_null() {
+        return ptr::null_mut();
+    }
+    (*skb).data as *mut c_void
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[no_mangle]
+    pub unsafe extern "C" fn xs_net(_x: *mut xfrm_state) -> *mut c_void { ptr::null_mut() }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn xfrm_state_lookup(
+        _net: *mut c_void,
+        _mark: u32,
+        _daddr: *const xfrm_address_t,
+        _spi: u32,
+        _proto: u8,
+        _family: c_int,
+    ) -> *mut xfrm_state { ptr::null_mut() }
+
+    #[test]
+    fn test_ipcomp6_null_args() {
+        // SAFETY: Invoking IPComp6 C-ABI entry points with null/invalid pointers to verify defense-in-depth bounds checking.
+        unsafe {
+            assert_eq!(ipcomp6_tunnel_create(ptr::null_mut()), ptr::null_mut());
+            assert_eq!(ipcomp6_rcv_cb(ptr::null_mut(), 0), EINVAL);
+            assert_eq!(ipcomp6_rcv_cb(1 as *mut sk_buff, -5), -5);
+            assert_eq!(ipcomp6_input(ptr::null_mut(), ptr::null_mut()), EINVAL);
+            assert_eq!(ipcomp6_output(ptr::null_mut(), ptr::null_mut()), EINVAL);
+            assert_eq!(ipcomp6_output_tail(ptr::null_mut(), ptr::null_mut()), ptr::null_mut());
+        }
+    }
 }

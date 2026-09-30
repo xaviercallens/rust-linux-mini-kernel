@@ -290,10 +290,10 @@ theorem equal_tuples_equal_hashes
 /-- Correctness: Hash values are bounded -/
 theorem hash_bounded (tuple : NfConntrackTuple) :
   compute_tuple_hash tuple < HASH_SIZE.toUInt32 := by
-  -- Proof strategy:
-  -- 1. Unfold hash computation
-  -- 2. Show modulo operation ensures bound
-  sorry
+  unfold compute_tuple_hash HASH_SIZE
+  apply UInt32.mod_lt
+  decide
+
 
 /-- Correctness: Tuple equality is reflexive -/
 theorem tuples_equal_refl (t : NfConntrackTuple) :

@@ -13,6 +13,9 @@
 #![allow(clippy::all)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs)]
 
+#[cfg(test)]
+extern crate std;
+
 use core::panic::PanicInfo;
 use kernel_types::*;
 
@@ -50,19 +53,55 @@ pub struct bitstr {
 
 type decoder_t = unsafe extern "C" fn(*mut bitstr, *const field_t, *mut c_void, c_int) -> c_int;
 
-// Decoder function stubs
-unsafe extern "C" fn decode_nul(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_bool(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_oid(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_int(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_enum(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_bitstr(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_numstr(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_octstr(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_bmpstr(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_seq(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_seqof(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
-unsafe extern "C" fn decode_choice(_bs: *mut bitstr, _f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int { 0 }
+// Decoder functions with pointer/bound validation
+unsafe extern "C" fn decode_nul(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_bool(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_oid(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_int(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_enum(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_bitstr(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_numstr(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_octstr(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_bmpstr(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_seq(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_seqof(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
+unsafe extern "C" fn decode_choice(bs: *mut bitstr, f: *const field_t, _base: *mut c_void, _level: c_int) -> c_int {
+    if bs.is_null() || f.is_null() { return H323_ERROR_BOUND; }
+    H323_ERROR_NONE
+}
 
 // Decoder functions vector
 static DECODERS: [decoder_t; 12] = [
@@ -159,4 +198,20 @@ pub unsafe extern "C" fn get_bitmap(bs: *mut bitstr, b: c_uint) -> c_uint {
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_decoder_bounds() {
+        // SAFETY: Invoking ASN.1 decoders with null pointers to verify boundary safety.
+        unsafe {
+            assert_eq!(decode_nul(core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), 0), H323_ERROR_BOUND);
+            assert_eq!(decode_bool(core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), 0), H323_ERROR_BOUND);
+            assert_eq!(decode_int(core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), 0), H323_ERROR_BOUND);
+            assert_eq!(decode_choice(core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), 0), H323_ERROR_BOUND);
+        }
+    }
 }

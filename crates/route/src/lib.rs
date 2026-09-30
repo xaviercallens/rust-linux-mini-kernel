@@ -150,32 +150,61 @@ pub unsafe extern "C" fn ip6_mtu(_dst: *const dst_entry) -> c_int {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn ip6_pkt_discard(_skb: *mut c_void) -> c_int {
-    0
+pub extern "C" fn ip6_pkt_discard(skb: *mut c_void) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    -ENETUNREACH
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ip6_pkt_discard_out(
     _net: *mut c_void,
     _sk: *mut c_void,
-    _skb: *mut c_void,
+    skb: *mut c_void,
 ) -> c_int {
-    0
+    if skb.is_null() {
+        return EINVAL;
+    }
+    -ENETUNREACH
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn ip6_pkt_prohibit(_skb: *mut c_void) -> c_int {
-    0
+pub extern "C" fn ip6_pkt_prohibit(skb: *mut c_void) -> c_int {
+    if skb.is_null() {
+        return EINVAL;
+    }
+    -EACCES
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ip6_pkt_prohibit_out(
     _net: *mut c_void,
     _sk: *mut c_void,
-    _skb: *mut c_void,
+    skb: *mut c_void,
 ) -> c_int {
-    0
+    if skb.is_null() {
+        return EINVAL;
+    }
+    -EACCES
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ip6_link_failure(_skb: *mut c_void) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ip6_discard_and_prohibit() {
+        assert_eq!(ip6_pkt_discard(ptr::null_mut()), EINVAL);
+        assert_eq!(ip6_pkt_discard(1 as *mut c_void), -ENETUNREACH);
+        assert_eq!(ip6_pkt_discard_out(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), EINVAL);
+        assert_eq!(ip6_pkt_discard_out(ptr::null_mut(), ptr::null_mut(), 1 as *mut c_void), -ENETUNREACH);
+        assert_eq!(ip6_pkt_prohibit(ptr::null_mut()), EINVAL);
+        assert_eq!(ip6_pkt_prohibit(1 as *mut c_void), -EACCES);
+        assert_eq!(ip6_pkt_prohibit_out(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), EINVAL);
+        assert_eq!(ip6_pkt_prohibit_out(ptr::null_mut(), ptr::null_mut(), 1 as *mut c_void), -EACCES);
+    }
+}

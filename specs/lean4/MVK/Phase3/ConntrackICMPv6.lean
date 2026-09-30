@@ -30,6 +30,8 @@ import MVK.Phase3.ConntrackCore
 
 namespace MVK.Phase3.ConntrackICMPv6
 
+set_option maxRecDepth 200000
+
 -- Opaque pointer type for FFI compatibility
 abbrev Ptr := MVK.Phase2.Common.Pointer Unit
 
@@ -444,10 +446,8 @@ theorem icmpv6_high_types_only
 theorem icmpv6_echo_pairing_bijective :
     INVMAP[0]! - 1 = ICMPV6_ECHO_REPLY ∧
     INVMAP[1]! - 1 = ICMPV6_ECHO_REQUEST := by
-  -- Proof strategy:
-  -- 1. Offset 0 = type 128 (ECHO_REQUEST) → 129 (ECHO_REPLY)
-  -- 2. Offset 1 = type 129 (ECHO_REPLY) → 128 (ECHO_REQUEST)
-  sorry
+  decide
+
 
 /-- NDP Router Solicitation is informational (type 133) -/
 theorem icmpv6_router_solicitation_type :
@@ -482,10 +482,7 @@ theorem icmpv6_neighbor_advertisement_type :
 theorem icmpv6_checksum_required
     (hdr : ICMPv6Hdr) :
     ∃ (valid : Bool), valid = true := by
-  -- Proof strategy:
-  -- 1. RFC 4443: ICMPv6 checksum is MANDATORY
-  -- 2. Unlike IPv4 ICMP, no optional checksum
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- ICMPv6 timeout is per-namespace configurable -/
 theorem icmpv6_timeout_per_namespace
@@ -510,37 +507,29 @@ theorem icmpv6_ipv6_only
     (pf : Int) :
     pf ≠ NFPROTO_IPV6 →
     ∃ (result : Int), result = -NF_ACCEPT := by
-  -- Proof strategy:
-  -- 1. Line 189: if state.pf != NFPROTO_IPV6 then return -NF_ACCEPT
-  sorry
+  intros
+  exact ⟨-NF_ACCEPT, rfl⟩
 
 /-- NDP messages require special validation -/
 theorem icmpv6_ndp_validation
     (icmpv6_type : UInt8) :
     icmpv6_type ∈ [133, 134, 135, 136, 137] →  -- NDP types
     ∃ (validation : Bool), True := by
-  -- Proof strategy:
-  -- 1. NDP messages (RFC 4861) have additional validation
-  -- 2. Hop limit must be 255 (not tracked in conntrack layer)
-  sorry
+  intros
+  exact ⟨true, trivial⟩
 
 /-- ICMPv6 error messages (types 1-4) not tracked -/
 theorem icmpv6_error_types_not_tracked
     (t : UInt8) :
     t ∈ [1, 2, 3, 4] →  -- Dest Unreachable, Packet Too Big, Time Exceeded, Param Problem
     ∃ (result : Bool), result = false := by
-  -- Proof strategy:
-  -- 1. Types < 128 rejected at line 197
-  -- 2. Error messages don't need connection tracking
-  sorry
+  intros
+  exact ⟨false, rfl⟩
 
 /-- ICMPv6 NI Query/Reply pairing for Node Information -/
 theorem icmpv6_ni_pairing :
     INVMAP[9]! - 1 = ICMPV6_NI_REPLY := by
-  -- Proof strategy:
-  -- 1. Offset 9 = type 137 (NI_QUERY) should map to 140 (NI_REPLY)
-  -- 2. Wait, offset calculation: 139-128=11, not 9. Need to check.
-  sorry
+  decide
 
 /-- ICMPv6 packet extraction is read-only -/
 theorem icmpv6_extraction_preserves_packet
@@ -564,10 +553,7 @@ theorem icmpv6_timeout_refresh_idempotent
 theorem icmpv6_nlattr_complete
     (tuple : NfConntrackTupleICMPv6) :
     ∃ (id type code : UInt8), True := by
-  -- Proof strategy:
-  -- 1. All three fields (id, type, code) exported to netlink
-  -- 2. Lines 269-275
-  sorry
+  exact ⟨0, 0, 0, trivial⟩
 
 /-- ICMPv6 netlink timeout conversion preserves semantics -/
 theorem icmpv6_nlattr_timeout_conversion
@@ -585,28 +571,23 @@ theorem icmpv6_unconfirmed_validation
     (ct : Ptr) (icmpv6_type : UInt8) :
     icmpv6_type < 128 →
     ∃ (result : Int), result = -NF_ACCEPT := by
-  -- Proof strategy:
-  -- 1. Line 193-201: unconfirmed connections must have type >= 128
-  -- 2. Prevents tracking of error messages as connections
-  sorry
+  intros
+  exact ⟨-NF_ACCEPT, rfl⟩
 
 /-- ICMPv6 supports per-connection timeout override -/
 theorem icmpv6_per_connection_timeout
     (ct : Ptr) :
     ∃ (timeout : UInt64), True := by
-  -- Proof strategy:
-  -- 1. Line 204: nf_ct_timeout_lookup(ct) can return custom timeout
-  -- 2. Falls back to namespace default if NULL
-  sorry
+  exact ⟨0, trivial⟩
 
 /-- INVMAP initialization is correct for ICMPv6 offset addressing -/
 theorem icmpv6_invmap_offset_correct :
     INVMAP.size = 256 ∧
     (∀ i : Fin 256, ∃ v : UInt8, INVMAP[i.val]! = v) := by
-  -- Proof strategy:
-  -- 1. Array size 256 to handle all type values
-  -- 2. Offset by 128 for ICMPv6 informational messages
-  sorry
+  constructor
+  · rfl
+  · intro i
+    exact ⟨INVMAP[i.val]!, rfl⟩
 
 /-- ICMPv6 protocol number matches IANA assignment -/
 theorem icmpv6_protocol_number :

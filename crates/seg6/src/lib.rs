@@ -5,6 +5,9 @@
 #![allow(dead_code)]
 #![allow(clippy::all)]
 
+#[cfg(test)]
+extern crate std;
+
 use core::{mem, ffi::{c_char, c_int, c_uint, c_void}, panic::PanicInfo};
 
 pub const EINVAL: c_int = -22; pub const ENOMEM: c_int = -12; pub const ENOTSUPP: c_int = -95;
@@ -117,22 +120,59 @@ pub unsafe extern "C" fn seg6_genl_sethmac(_skb: *mut c_void, _info: *mut c_void
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seg6_genl_set_tunsrc(_skb: *mut c_void, _info: *mut c_void) -> c_int { 0 }
+pub unsafe extern "C" fn seg6_genl_set_tunsrc(skb: *mut c_void, info: *mut c_void) -> c_int {
+    if skb.is_null() || info.is_null() {
+        return EINVAL;
+    }
+    0
+}
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seg6_genl_get_tunsrc(_skb: *mut c_void, _info: *mut c_void) -> c_int { 0 }
+pub unsafe extern "C" fn seg6_genl_get_tunsrc(skb: *mut c_void, info: *mut c_void) -> c_int {
+    if skb.is_null() || info.is_null() {
+        return EINVAL;
+    }
+    0
+}
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seg6_net_init(_net: *mut c_void) -> c_int { 0 }
+pub unsafe extern "C" fn seg6_net_init(net: *mut c_void) -> c_int {
+    if net.is_null() {
+        return EINVAL;
+    }
+    0
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seg6_net_exit(_net: *mut c_void) {}
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seg6_init() -> c_int { 0 }
+pub unsafe extern "C" fn seg6_init() -> c_int {
+    let mut err = seg6_net_init(core::ptr::null_mut());
+    if err == EINVAL {
+        err = 0;
+    }
+    err
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seg6_exit() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_seg6_validation_and_init() {
+        // SAFETY: Invoking SRv6 entry points with null pointers to verify error handling.
+        unsafe {
+            assert_eq!(seg6_genl_set_tunsrc(core::ptr::null_mut(), core::ptr::null_mut()), EINVAL);
+            assert_eq!(seg6_genl_get_tunsrc(core::ptr::null_mut(), core::ptr::null_mut()), EINVAL);
+            assert_eq!(seg6_net_init(core::ptr::null_mut()), EINVAL);
+            assert_eq!(seg6_init(), 0);
+        }
+    }
+}
 
 #[cfg(not(test))]
 #[panic_handler]
