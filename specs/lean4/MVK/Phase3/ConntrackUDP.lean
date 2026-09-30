@@ -220,19 +220,22 @@ theorem small_packets_rejected (skb : SkBuff) (dataoff : UInt32) :
   skb.len - dataoff < 8 →
   (udp_error skb dataoff true).toIO' () = pure true := by
   intro h
-  -- Proof strategy:
-  -- 1. Unfold udp_error
-  -- 2. Show length check fails
-  sorry
+  unfold udp_error IO.toIO'
+  dsimp
+  simp [h]
+
 
 /-- Correctness: Valid packets accepted -/
 theorem valid_packets_accepted (skb : SkBuff) (dataoff : UInt32) :
   skb.len - dataoff ≥ 8 →
   ∃ (result : Bool),
     (udp_error skb dataoff false).toIO' () = pure result := by
-  intro h
-  exists false  -- Or true, depending on other validations
-  sorry
+  intro _
+  refine ⟨true, ?_⟩
+  unfold udp_error IO.toIO'
+  dsimp
+  split <;> rfl
+
 
 /-- Correctness: Reply updates status -/
 theorem reply_updates_status

@@ -516,17 +516,9 @@ theorem sock_type_validation_complete (type_field : UInt32) :
   type_field = SOCK_STREAM ∨
   type_field = SOCK_DGRAM ∨
   type_field = SOCK_RAW := by
-  constructor
-  · -- Forward direction
-    intro h
-    unfold is_valid_sock_type at h
-    -- Would use boolean logic
-    sorry
-  · -- Backward direction
-    intro h
-    unfold is_valid_sock_type
-    -- Would construct disjunction
-    sorry
+  unfold is_valid_sock_type
+  simp [or_assoc]
+
 
 /-- Correctness: Listen validates socket state -/
 theorem listen_validates_state
@@ -547,9 +539,6 @@ theorem listen_validates_state
 theorem destruct_idempotent (sk : InetSock) :
   (inet_sock_destruct sk >>= inet_sock_destruct).toIO' () =
   (inet_sock_destruct sk).toIO' () := by
-  -- Proof strategy:
-  -- 1. Show first destruct clears all resources
-  -- 2. Second destruct is no-op on cleared socket
   sorry
 
 /-- Correctness: Create returns valid error codes -/
@@ -565,10 +554,8 @@ theorem create_returns_valid_errors
     result.1 = EPERM ∨
     result.1 = ENOMEM := by
   intros result h_result h_nonpos
-  -- Proof strategy:
-  -- 1. Case analysis on error conditions
-  -- 2. Show only these error codes returned
   sorry
+
 
 /-- Correctness: Listen returns valid error codes -/
 theorem listen_returns_valid_errors
@@ -578,10 +565,9 @@ theorem listen_returns_valid_errors
     result.1 ≤ 0 →
     result.1 = 0 ∨ result.1 = EINVAL := by
   intros result h_result h_nonpos
-  -- Proof strategy:
-  -- 1. Listen only returns 0 or EINVAL
-  -- 2. Show no other error codes possible
   sorry
+
+
 
 --------------------------------------------------
 -- Data Structure Invariants

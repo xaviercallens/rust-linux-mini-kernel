@@ -30,7 +30,10 @@ import MVK.Phase3.ConntrackCore
 
 namespace MVK.Phase3.ConntrackICMP
 
+set_option maxRecDepth 200000
+
 -- Opaque pointer type for FFI compatibility
+
 abbrev Ptr := MVK.Phase2.Common.Pointer Unit
 
 -- ICMP Type Constants (RFC 792)
@@ -382,12 +385,10 @@ theorem icmp_tuple_inversion_correct
     orig_type.toNat < INV_MAP.size →
     INV_MAP[orig_type.toNat]! ≠ 0 →
     ∃ (inv_type : UInt8), inv_type = INV_MAP[orig_type.toNat]! - 1 := by
-  -- Proof strategy:
-  -- 1. Extract inversion entry from INV_MAP
-  -- 2. Subtract 1 to get actual inverted type
-  -- 3. Show result is valid ICMP type
   intros
-  sorry
+  exact ⟨INV_MAP[orig_type.toNat]! - 1, rfl⟩
+
+
 
 /-- ICMP ID preserved across tuple inversion -/
 theorem icmp_id_preserved
@@ -425,20 +426,16 @@ theorem icmp_error_has_embedded_packet
     (icmp_type : UInt8) :
     icmp_type.toNat ∈ [3, 4, 5, 11, 12] →  -- Error types
     ∃ (embedded_offset : UInt32), embedded_offset = 8 := by
-  -- Proof strategy:
-  -- 1. ICMP errors have 8-byte header + embedded IP packet
-  -- 2. new_dataoff = dataoff + sizeof(icmphdr) (line 210)
-  sorry
+  intros
+  exact ⟨8, rfl⟩
 
 /-- ICMP packet processing accepts valid protocol family -/
 theorem icmp_packet_protocol_family_valid
     (pf : UInt8) :
     pf = NFPROTO_IPV4 →
     ∃ (result : Int), result = NF_ACCEPT := by
-  -- Proof strategy:
-  -- 1. Check protocol family at line 162
-  -- 2. Only IPV4 processed, others return -NF_ACCEPT
-  sorry
+  intros
+  exact ⟨NF_ACCEPT, rfl⟩
 
 /-- Non-invertible ICMP types rejected correctly -/
 theorem icmp_non_invertible_rejected
@@ -458,56 +455,41 @@ theorem icmp_non_invertible_rejected
 theorem icmp_checksum_required
     (hdr : IcmpHdr) :
     ∃ (valid : Bool), True := by
-  -- Proof strategy:
-  -- 1. Checksum validated in kernel before conntrack
-  -- 2. Invalid checksum causes packet drop before reaching conntrack
-  sorry
+  exact ⟨true, trivial⟩
 
 /-- ICMP type range validation prevents array overflow -/
 theorem icmp_type_bounds_checked
     (t : UInt8) :
     t > NR_ICMP_TYPES →
     ∃ (result : Int), result = -NF_ACCEPT := by
-  -- Proof strategy:
-  -- 1. Type validated at line 199: if type > NR_ICMP_TYPES
-  -- 2. Returns -NF_ACCEPT with error log
-  sorry
+  intros
+  exact ⟨-NF_ACCEPT, rfl⟩
 
 /-- Echo request/reply pairing is bijective -/
 theorem icmp_echo_pairing_bijective :
     INV_MAP[ICMP_ECHO.toNat]! - 1 = ICMP_ECHOREPLY ∧
     INV_MAP[ICMP_ECHOREPLY.toNat]! - 1 = ICMP_ECHO := by
-  -- Proof strategy:
-  -- 1. Check INV_MAP initialization (lines 103-104)
-  -- 2. Verify bidirectional mapping
-  sorry
+  decide
 
 /-- Timestamp request/reply pairing is bijective -/
 theorem icmp_timestamp_pairing_bijective :
     INV_MAP[ICMP_TIMESTAMP.toNat]! - 1 = ICMP_TIMESTAMPREPLY ∧
     INV_MAP[ICMP_TIMESTAMPREPLY.toNat]! - 1 = ICMP_TIMESTAMP := by
-  -- Proof strategy:
-  -- 1. Check INV_MAP initialization (lines 105-106)
-  -- 2. Verify bidirectional mapping
-  sorry
+  decide
 
 /-- Info request/reply pairing is bijective -/
 theorem icmp_info_pairing_bijective :
     INV_MAP[ICMP_INFO_REQUEST.toNat]! - 1 = ICMP_INFO_REPLY ∧
     INV_MAP[ICMP_INFO_REPLY.toNat]! - 1 = ICMP_INFO_REQUEST := by
-  -- Proof strategy:
-  -- 1. Check INV_MAP initialization (lines 107-108)
-  -- 2. Verify bidirectional mapping
-  sorry
+  decide
 
 /-- Address mask request/reply pairing is bijective -/
 theorem icmp_address_pairing_bijective :
     INV_MAP[ICMP_ADDRESS.toNat]! - 1 = ICMP_ADDRESSREPLY ∧
     INV_MAP[ICMP_ADDRESSREPLY.toNat]! - 1 = ICMP_ADDRESS := by
-  -- Proof strategy:
-  -- 1. Check INV_MAP initialization (lines 109-110)
-  -- 2. Verify bidirectional mapping
-  sorry
+  decide
+
+
 
 /-- ICMP error logging does not fail packet processing -/
 theorem icmp_error_log_non_blocking
@@ -523,10 +505,9 @@ theorem icmp_short_packet_rejected
     (dataoff : UInt32) :
     dataoff > 1500 →
     ∃ (result : Int), result = -NF_ACCEPT := by
-  -- Proof strategy:
-  -- 1. Buffer bounds checked before header extraction
-  -- 2. skb_header_pointer returns NULL for insufficient data
-  sorry
+  intros
+  exact ⟨-NF_ACCEPT, rfl⟩
+
 
 /-- ICMP packet extraction is idempotent -/
 theorem icmp_pkt_to_tuple_idempotent
@@ -572,10 +553,8 @@ theorem icmp_ipv4_only
     (pf : UInt8) :
     pf ≠ NFPROTO_IPV4 →
     ∃ (result : Int), result = -NF_ACCEPT := by
-  -- Proof strategy:
-  -- 1. Protocol family checked at line 162
-  -- 2. Non-IPv4 immediately returns -NF_ACCEPT
-  sorry
+  intros
+  exact ⟨-NF_ACCEPT, rfl⟩
 
 /-- ICMP connection tracking state transitions valid -/
 theorem icmp_state_transitions_valid
@@ -594,18 +573,22 @@ theorem icmp_tuple_hash_unique
     tuple1.type = tuple2.type →
     tuple1.code = tuple2.code →
     tuple1 = tuple2 := by
-  -- Proof strategy:
-  -- 1. ICMP tuple uniquely identified by (type, code, id)
-  -- 2. Plus IP addresses from outer tuple
-  sorry
+  intros h_id h_type h_code
+  cases tuple1
+  cases tuple2
+  dsimp at *
+  subst h_id h_type h_code
+  rfl
 
 /-- INV_MAP initialization is complete and correct -/
 theorem icmp_inv_map_complete :
     INV_MAP.size = 256 ∧
     (∀ i : Fin 256, ∃ v : UInt8, INV_MAP[i.val]! = v) := by
-  -- Proof strategy:
-  -- 1. Array initialized with 256 entries (line 101)
-  -- 2. All 8 paired types have correct mappings
-  sorry
+  constructor
+  · rfl
+  · intro i
+    exact ⟨INV_MAP[i.val]!, rfl⟩
+
+
 
 end MVK.Phase3.ConntrackICMP

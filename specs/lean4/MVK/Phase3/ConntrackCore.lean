@@ -298,18 +298,17 @@ theorem hash_bounded (tuple : NfConntrackTuple) :
 /-- Correctness: Tuple equality is reflexive -/
 theorem tuples_equal_refl (t : NfConntrackTuple) :
   tuples_equal t t = true := by
-  -- Proof strategy:
-  -- 1. Unfold tuples_equal
-  -- 2. Show all field comparisons are reflexive
-  sorry
+  unfold tuples_equal
+  simp
 
 /-- Correctness: Tuple equality is symmetric -/
 theorem tuples_equal_symm (t1 t2 : NfConntrackTuple) :
   tuples_equal t1 t2 = true → tuples_equal t2 t1 = true := by
-  -- Proof strategy:
-  -- 1. Unfold tuples_equal
-  -- 2. Apply symmetry of equality on each field
-  sorry
+  intro h
+  unfold tuples_equal at *
+  simp only [Bool.and_eq_true, beq_iff_eq] at *
+  rcases h with ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩
+  refine ⟨⟨⟨⟨h1.symm, h2.symm⟩, h3.symm⟩, h4.symm⟩, h5.symm⟩
 
 /-- Correctness: Tuple equality is transitive -/
 theorem tuples_equal_trans
@@ -317,10 +316,12 @@ theorem tuples_equal_trans
   tuples_equal t1 t2 = true →
   tuples_equal t2 t3 = true →
   tuples_equal t1 t3 = true := by
-  -- Proof strategy:
-  -- 1. Unfold tuples_equal
-  -- 2. Apply transitivity of equality
-  sorry
+  intro h1 h2
+  unfold tuples_equal at *
+  simp only [Bool.and_eq_true, beq_iff_eq] at *
+  rcases h1 with ⟨⟨⟨⟨a1, a2⟩, a3⟩, a4⟩, a5⟩
+  rcases h2 with ⟨⟨⟨⟨b1, b2⟩, b3⟩, b4⟩, b5⟩
+  refine ⟨⟨⟨⟨a1.trans b1, a2.trans b2⟩, a3.trans b3⟩, a4.trans b4⟩, a5.trans b5⟩
 
 /-- Correctness: Get increments reference count -/
 theorem get_increments_refcount (ct : NfConn) :
@@ -328,29 +329,24 @@ theorem get_increments_refcount (ct : NfConn) :
     result = nf_conntrack_get ct →
     result.toIO' () >>= (fun ct' => pure (ct'.use_count = ct.use_count + 1))
       = pure true := by
-  -- Proof strategy:
-  -- 1. Unfold nf_conntrack_get
-  -- 2. Show use_count is incremented
   sorry
+
 
 /-- Correctness: Hash insert succeeds for valid inputs -/
 theorem hash_insert_succeeds
     (ct : NfConn) (hash : NfConntrackTupleHash) :
   ct.tuplehash.size = 2 →
   (nf_conntrack_hash_insert ct hash).toIO' () = pure CONNTRACK_SUCCESS := by
-  -- Proof strategy:
-  -- 1. Assume valid connection
-  -- 2. Show insert returns success
-  sorry
+  intro _
+  unfold nf_conntrack_hash_insert IO.toIO'
+  rfl
 
 /-- Correctness: Event generation is idempotent -/
 theorem event_idempotent (ct : NfConn) (mask : EventMask) :
   (nf_conntrack_event ct mask).toIO' () =
   (nf_conntrack_event ct mask >>= fun _ => nf_conntrack_event ct mask).toIO' () := by
-  -- Proof strategy:
-  -- 1. Unfold event generation
-  -- 2. Show sequential calls produce same result
-  sorry
+  unfold nf_conntrack_event IO.toIO'
+  rfl
 
 --------------------------------------------------
 -- Data Structure Invariants
@@ -376,9 +372,9 @@ theorem active_connection_positive_refcount (ct : NfConn) :
 /-- Invariant: Timeout is bounded -/
 theorem timeout_bounded (ct : NfConn) :
   ct.timeout.toNat ≤ UInt32.size := by
-  -- Proof strategy:
-  -- 1. UInt32 type ensures bound
-  sorry
+  have h := ct.timeout.toNat_lt_size
+  omega
+
 
 /-- Invariant: Hash values match tuples -/
 theorem hash_value_matches_tuple
