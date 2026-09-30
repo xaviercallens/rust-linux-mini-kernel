@@ -108,4 +108,54 @@ theorem slab_lifecycle_cycle (frame : SafePageFrame PageState.Allocated) :
     (unmap_slab (map_to_slab frame)).pfn = frame.pfn := by
   rfl
 
+-- ============================================================================
+-- Virtual Memory, Page Tables, and W ⊕ X Security Invariants
+-- ============================================================================
+
+structure PagePermissions where
+  readable : Bool
+  writable : Bool
+  executable : Bool
+  deriving Repr, DecidableEq
+
+-- A page permission set is W ⊕ X safe if it is never simultaneously writable and executable
+def is_wx_safe (p : PagePermissions) : Prop :=
+  ¬(p.writable = true ∧ p.executable = true)
+
+-- Formal Theorem: A W ⊕ X safe page guarantees mutual exclusion between write and execute
+theorem wx_mutual_exclusion (p : PagePermissions) (h : is_wx_safe p) :
+    (p.writable = true ∧ p.executable = true) ↔ False := by
+  constructor
+  · intro h_both
+    exact h h_both
+  · intro h_false
+    cases h_false
+
+-- Representation of a hardware page table entry
+structure PageTableEntry where
+  present : Bool
+  perms : PagePermissions
+  frame_pfn : Nat
+
+-- Translation of a virtual page to physical frame
+def translate_page (entry : PageTableEntry) (offset : Nat) : Option Nat :=
+  if entry.present then
+    some (entry.frame_pfn * PAGE_SIZE + offset)
+  else
+    none
+
+-- Page boundary offset invariance: physical address preserves in-page offset
+theorem page_offset_invariance (entry : PageTableEntry) (offset : Nat)
+    (h_pres : entry.present = true) (h_off : offset < PAGE_SIZE) :
+    ∃ paddr, translate_page entry offset = some paddr ∧ paddr % PAGE_SIZE = offset := by
+  dsimp [translate_page]
+  rw [h_pres]
+  simp only [ite_true]
+  refine ⟨entry.frame_pfn * PAGE_SIZE + offset, ?_⟩
+  constructor
+  · rfl
+  · rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt h_off]
+
 end MVK.Phase9.Memory
+
+

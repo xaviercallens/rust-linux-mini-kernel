@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 kernel_types = { path = "../kernel_types" }
-libc = "0.2"
+page_table = { path = "../page_table" }
 
 [lib]
 crate-type = ["rlib"]

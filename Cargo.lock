@@ -135,7 +135,7 @@ name = "arch_pgtable"
 version = "0.4.0"
 dependencies = [
  "kernel_types",
- "libc",
+ "page_table",
 ]
 
 [[package]]
@@ -176,7 +176,7 @@ name = "arch_tlb"
 version = "0.4.0"
 dependencies = [
  "kernel_types",
- "libc",
+ "page_table",
 ]
 
 [[package]]
@@ -1687,7 +1687,6 @@ name = "page_table"
 version = "0.4.0"
 dependencies = [
  "kernel_types",
- "libc",
 ]
 
 [[package]]
