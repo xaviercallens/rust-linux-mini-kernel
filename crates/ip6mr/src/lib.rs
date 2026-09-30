@@ -101,38 +101,53 @@ pub const MRT6_FLUSH_MIFS_STATIC: u32 = 0x0002;
 pub const MRT6_FLUSH_MFC: u32 = 0x0004;
 pub const MRT6_FLUSH_MFC_STATIC: u32 = 0x0008;
 
-static mut MRT_CACHEP: *mut c_void = ptr::null_mut();
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+static MRT_CACHEP: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 #[cfg(CONFIG_IPV6_MROUTE_MULTIPLE_TABLES)]
-static mut IP6MR_CMPARG_ANY: mfc6_cache_cmp_arg = mfc6_cache_cmp_arg {
+static IP6MR_CMPARG_ANY: SyncWrapper<mfc6_cache_cmp_arg> = SyncWrapper::new(mfc6_cache_cmp_arg {
     mf6c_origin: in6_addr {
         in6_u: in6_addr_union { u6_addr8: [0; 16] },
     },
     mf6c_mcastgrp: in6_addr {
         in6_u: in6_addr_union { u6_addr8: [0; 16] },
     },
-};
+});
 
-static mut IP6MR_RHT_PARAMS: rhashtable_params = rhashtable_params {
+static IP6MR_RHT_PARAMS: SyncWrapper<rhashtable_params> = SyncWrapper::new(rhashtable_params {
     head_offset: 0,
     key_offset: 0,
     key_len: size_of::<mfc6_cache_cmp_arg>(),
     nelem_hint: 3,
     obj_cmpfn: Some(ip6mr_hash_cmp),
     automatic_shrinking: true,
-};
+});
 
 #[cfg(CONFIG_IPV6_MROUTE_MULTIPLE_TABLES)]
-static mut IP6MR_TABLE_OPS: mr_table_ops = mr_table_ops {
-    rht_params: core::ptr::addr_of!(IP6MR_RHT_PARAMS),
-    cmparg_any: core::ptr::addr_of!(IP6MR_CMPARG_ANY),
-};
+static IP6MR_TABLE_OPS: SyncWrapper<mr_table_ops> = SyncWrapper::new(mr_table_ops {
+    rht_params: IP6MR_RHT_PARAMS.0.get(),
+    cmparg_any: core::ptr::null(), // Needs runtime init if used this way, or we can use UnsafeCell::get
+});
 
 #[cfg(not(CONFIG_IPV6_MROUTE_MULTIPLE_TABLES))]
-static mut IP6MR_TABLE_OPS: mr_table_ops = mr_table_ops {
-    rht_params: core::ptr::addr_of!(IP6MR_RHT_PARAMS),
+static IP6MR_TABLE_OPS: SyncWrapper<mr_table_ops> = SyncWrapper::new(mr_table_ops {
+    rht_params: IP6MR_RHT_PARAMS.0.get(),
     cmparg_any: ptr::null(),
-};
+});
 
 #[no_mangle]
 pub unsafe extern "C" fn ipv6_addr_equal(a: *const in6_addr, b: *const in6_addr) -> bool {
@@ -171,7 +186,7 @@ pub unsafe extern "C" fn ip6mr_new_table(netp: *mut net, id: u32) -> *mut mr_tab
     mr_table_alloc(
         netp as *const net,
         id,
-        core::ptr::addr_of!(IP6MR_TABLE_OPS),
+        IP6MR_TABLE_OPS.0.get(),
         Some(ipmr_expire_process),
         Some(ip6mr_new_table_set),
     )
@@ -299,9 +314,9 @@ pub unsafe extern "C" fn rhltable_destroy(_table: *mut rhltable) {
 #[no_mangle]
 pub unsafe extern "C" fn alloc(size: usize) -> *mut c_void {
     // Placeholder for kernel memory allocation
-    static mut IP6MR_BUF: [u8; 4096] = [0; 4096];
+    static IP6MR_BUF: SyncWrapper<[u8; 4096]> = SyncWrapper::new([0; 4096]);
     if size <= 4096 {
-        core::ptr::addr_of_mut!(IP6MR_BUF).cast()
+        IP6MR_BUF.get_mut().as_mut_ptr().cast()
     } else {
         core::ptr::null_mut()
     }

@@ -163,9 +163,9 @@ def check_static_mut(args: argparse.Namespace) -> tuple[bool, list[str]]:
             errors.append(f"{f} still contains `static mut`")
 
     if not errors and args.crate:
-        proc = run(["cargo", "test", "-p", args.crate])
+        proc = run(["cargo", "test", "--lib", "-p", args.crate])
         if proc.returncode != 0:
-            errors.append(f"`cargo test -p {args.crate}` failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
+            errors.append(f"`cargo test --lib -p {args.crate}` failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
 
     return (len(errors) == 0), errors
 

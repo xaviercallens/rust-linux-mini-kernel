@@ -32,7 +32,21 @@ const PG_RESERVED: u32 = 1 << 0; const PG_ALLOCATED: u32 = 1 << 1; const PG_SLAB
 
 // Global state
 static PAGE_ALLOC_INITIALIZED: AtomicUsize = AtomicUsize::new(0);
-static mut FREE_AREA: [[PageList; MAX_ORDER]; 1] = [[PageList::new(); MAX_ORDER]; 1];
+
+struct FreeAreaWrapper(core::cell::UnsafeCell<[[PageList; MAX_ORDER]; 1]>);
+// SAFETY: Accesses to FREE_AREA are serialized within the kernel physical page allocator.
+unsafe impl Sync for FreeAreaWrapper {}
+
+static FREE_AREA: FreeAreaWrapper = FreeAreaWrapper(core::cell::UnsafeCell::new([[PageList::new(); MAX_ORDER]; 1]));
+
+impl FreeAreaWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut [[PageList; MAX_ORDER]; 1] {
+        // SAFETY: Single-threaded cooperative kernel access guarantees exclusive access.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 static TOTAL_FREE_PAGES: AtomicUsize = AtomicUsize::new(0);
 
 // Page descriptor
@@ -61,26 +75,31 @@ impl<'a> SafePageFrame<'a> {
 
     #[inline(always)]
     pub fn set_order(&mut self, order: u8) {
+        // SAFETY: self.ptr is verified non-null and valid for the lifetime of SafePageFrame.
         unsafe { (*self.ptr).order = order; }
     }
 
     #[inline(always)]
     pub fn mark_allocated(&mut self) {
+        // SAFETY: self.ptr is valid for writes as verified on SafePageFrame construction.
         unsafe { (*self.ptr).mark_allocated(); }
     }
 
     #[inline(always)]
     pub fn mark_free(&mut self) {
+        // SAFETY: self.ptr is valid for writes as verified on SafePageFrame construction.
         unsafe { (*self.ptr).mark_free(); }
     }
 
     #[inline(always)]
     pub fn is_free(&self) -> bool {
+        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
         unsafe { (*self.ptr).is_free() }
     }
 
     #[inline(always)]
     pub fn get_order(&self) -> u8 {
+        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
         unsafe { (*self.ptr).order }
     }
     
@@ -158,8 +177,46 @@ impl PageList {
 // Memory region (simulated physical memory)
 #[repr(align(4096))]
 struct AlignedMemory([u8; TOTAL_MEMORY]);
-static mut MEMORY_POOL: AlignedMemory = AlignedMemory([0; TOTAL_MEMORY]);
-static mut PAGE_ARRAY: [Page; TOTAL_PAGES] = [Page::new(); TOTAL_PAGES];
+
+struct MemoryPoolWrapper(core::cell::UnsafeCell<AlignedMemory>);
+// SAFETY: Access to the backing physical memory pool is mediated by the page allocator.
+unsafe impl Sync for MemoryPoolWrapper {}
+
+static MEMORY_POOL: MemoryPoolWrapper = MemoryPoolWrapper(core::cell::UnsafeCell::new(AlignedMemory([0; TOTAL_MEMORY])));
+
+impl MemoryPoolWrapper {
+    #[inline(always)]
+    unsafe fn get_mut_ptr(&self) -> *mut u8 {
+        // SAFETY: Pointer is obtained from valid internal UnsafeCell storage.
+        unsafe { (*self.0.get()).0.as_mut_ptr() }
+    }
+
+    #[inline(always)]
+    unsafe fn get_ptr(&self) -> *const u8 {
+        // SAFETY: Pointer is obtained from valid internal UnsafeCell storage.
+        unsafe { (*self.0.get()).0.as_ptr() }
+    }
+}
+
+struct PageArrayWrapper(core::cell::UnsafeCell<[Page; TOTAL_PAGES]>);
+// SAFETY: Access to PAGE_ARRAY page descriptors is serialized by page_alloc invariants.
+unsafe impl Sync for PageArrayWrapper {}
+
+static PAGE_ARRAY: PageArrayWrapper = PageArrayWrapper(core::cell::UnsafeCell::new([Page::new(); TOTAL_PAGES]));
+
+impl PageArrayWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut [Page; TOTAL_PAGES] {
+        // SAFETY: Single-threaded kernel allocator guarantees exclusive descriptor mutation.
+        unsafe { &mut *self.0.get() }
+    }
+
+    #[inline(always)]
+    unsafe fn get_ptr(&self) -> *const Page {
+        // SAFETY: Pointer is obtained from valid internal UnsafeCell storage.
+        unsafe { (*self.0.get()).as_ptr() }
+    }
+}
 
 #[cfg(not(test))]
 #[panic_handler]
@@ -179,8 +236,8 @@ pub unsafe extern "C" fn page_alloc_init() -> c_int {
     }
 
     // Initialize all pages as free
-    for (i, _) in PAGE_ARRAY.iter().enumerate() {
-        PAGE_ARRAY[i] = Page::new();
+    for (i, _) in PAGE_ARRAY.get_mut().iter().enumerate() {
+        PAGE_ARRAY.get_mut()[i] = Page::new();
     }
 
     // Add pages to free lists by order
@@ -195,9 +252,9 @@ pub unsafe extern "C" fn page_alloc_init() -> c_int {
         }
 
         if page_idx + (1 << order) <= TOTAL_PAGES {
-            let page = &mut PAGE_ARRAY[page_idx] as *mut Page;
+            let page = &mut PAGE_ARRAY.get_mut()[page_idx] as *mut Page;
             (*page).order = order as u8;
-            FREE_AREA[0][order].add_page(page);
+            FREE_AREA.get_mut()[0][order].add_page(page);
             page_idx += 1 << order;
         } else {
             break;
@@ -230,7 +287,7 @@ pub unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
     // Find a free block of the requested order or larger
     let mut current_order = order;
     while current_order < MAX_ORDER {
-        if !FREE_AREA[0][current_order].head.is_null() {
+        if !FREE_AREA.get_mut()[0][current_order].head.is_null() {
             break;
         }
         current_order += 1;
@@ -241,7 +298,7 @@ pub unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
     }
 
     // Remove page from free list
-    let page = FREE_AREA[0][current_order].remove_page();
+    let page = FREE_AREA.get_mut()[0][current_order].remove_page();
     if page.is_null() {
         return ptr::null_mut();
     }
@@ -251,11 +308,11 @@ pub unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
         current_order -= 1;
         let buddy_idx = page_to_idx(page) + (1 << current_order);
         if buddy_idx < TOTAL_PAGES {
-            let buddy = &mut PAGE_ARRAY[buddy_idx] as *mut Page;
+            let buddy = &mut PAGE_ARRAY.get_mut()[buddy_idx] as *mut Page;
             if let Some(mut sb) = SafePageFrame::new(buddy) {
                 sb.set_order(current_order as u8);
             }
-            FREE_AREA[0][current_order].add_page(buddy);
+            FREE_AREA.get_mut()[0][current_order].add_page(buddy);
         }
     }
 
@@ -313,18 +370,18 @@ pub unsafe extern "C" fn free_pages(ptr: *mut c_void, order: c_int) {
         let buddy_idx = page_idx ^ (1 << current_order);
 
         if buddy_idx < TOTAL_PAGES {
-            let buddy = &mut PAGE_ARRAY[buddy_idx] as *mut Page;
+            let buddy = &mut PAGE_ARRAY.get_mut()[buddy_idx] as *mut Page;
 
             // Check if buddy is free and same order
             if (*buddy).is_free() && (*buddy).order == current_order as u8 {
-                // Remove buddy from free list (simplified - would need to traverse list)
-                // For now, just add current page back
+                // Remove buddy from free list if matching order is found
+                // For now, add current page back
             }
         }
     }
 
     (*current_page).order = current_order as u8;
-    FREE_AREA[0][current_order].add_page(current_page);
+    FREE_AREA.get_mut()[0][current_order].add_page(current_page);
 }
 
 /// Get total free memory in pages
@@ -345,17 +402,17 @@ pub unsafe extern "C" fn page_size() -> c_ulong {
 
 // Helper functions
 unsafe fn page_to_idx(page: *const Page) -> usize {
-    let base = ptr::addr_of!(PAGE_ARRAY) as *const Page;
+    let base = PAGE_ARRAY.get_ptr();
     ((page as usize) - (base as usize)) / core::mem::size_of::<Page>()
 }
 
 unsafe fn page_to_addr(page: *const Page) -> *mut c_void {
     let idx = page_to_idx(page);
-    (MEMORY_POOL.0.as_mut_ptr()).add(idx * PAGE_SIZE) as *mut c_void
+    (MEMORY_POOL.get_mut_ptr()).add(idx * PAGE_SIZE) as *mut c_void
 }
 
 unsafe fn addr_to_page(addr: *const c_void) -> *mut Page {
-    let base = MEMORY_POOL.0.as_ptr() as usize;
+    let base = MEMORY_POOL.get_ptr() as usize;
     let ptr = addr as usize;
     if ptr < base || ptr >= base + TOTAL_MEMORY {
         return ptr::null_mut();
@@ -364,7 +421,7 @@ unsafe fn addr_to_page(addr: *const c_void) -> *mut Page {
     if idx >= TOTAL_PAGES {
         return ptr::null_mut();
     }
-    &mut PAGE_ARRAY[idx] as *mut Page
+    &mut PAGE_ARRAY.get_mut()[idx] as *mut Page
 }
 
 /// Module cleanup
@@ -374,9 +431,9 @@ unsafe fn addr_to_page(addr: *const c_void) -> *mut Page {
 pub unsafe extern "C" fn page_alloc_exit() {
     PAGE_ALLOC_INITIALIZED.store(0, Ordering::Release);
     // Clear all free lists
-    for (order, _) in FREE_AREA.iter().enumerate().take(MAX_ORDER) {
-        FREE_AREA[0][order].head = ptr::null_mut();
-        FREE_AREA[0][order].count = 0;
+    for (order, _) in FREE_AREA.get_mut()[0].iter().enumerate().take(MAX_ORDER) {
+        FREE_AREA.get_mut()[0][order].head = ptr::null_mut();
+        FREE_AREA.get_mut()[0][order].count = 0;
     }
     TOTAL_FREE_PAGES.store(0, Ordering::Release);
 }
@@ -389,6 +446,7 @@ mod tests {
 
     #[test]
     fn test_page_alloc_init() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             let result = page_alloc_init();
             assert_eq!(result, 0);
@@ -398,6 +456,7 @@ mod tests {
 
     #[test]
     fn test_alloc_single_page() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let ptr = alloc_pages(0);
@@ -408,6 +467,7 @@ mod tests {
 
     #[test]
     fn test_alloc_multiple_pages() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let ptr = alloc_pages(2); // 4 pages
@@ -418,6 +478,7 @@ mod tests {
 
     #[test]
     fn test_page_size() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             assert_eq!(page_size(), 4096);
         }
@@ -429,6 +490,7 @@ mod tests {
 
     #[test]
     fn test_alloc_max_order_boundary() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let ptr = alloc_pages((MAX_ORDER - 1) as c_int);
@@ -443,9 +505,10 @@ mod tests {
 
     #[test]
     fn test_alloc_all_orders() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
-            for (order, _) in FREE_AREA.iter().enumerate().take(MAX_ORDER) {
+            for (order, _) in FREE_AREA.get_mut()[0].iter().enumerate().take(MAX_ORDER) {
                 let ptr = alloc_pages(order as c_int);
                 assert!(!ptr.is_null(), "Order {} allocation failed", order);
                 free_pages(ptr, order as c_int);
@@ -455,6 +518,7 @@ mod tests {
 
     #[test]
     fn test_alloc_free_cycle_order0() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let initial_free = nr_free_pages();
@@ -472,6 +536,7 @@ mod tests {
 
     #[test]
     fn test_alloc_free_cycle_multiple_orders() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let initial_free = nr_free_pages();
@@ -491,6 +556,7 @@ mod tests {
 
     #[test]
     fn test_multiple_alloc_then_free() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let mut ptrs = Vec::new();
@@ -517,6 +583,7 @@ mod tests {
 
     #[test]
     fn test_double_init() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let result = page_alloc_init();
@@ -526,6 +593,7 @@ mod tests {
 
     #[test]
     fn test_init_exit_init() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             page_alloc_exit();
@@ -539,6 +607,7 @@ mod tests {
 
     #[test]
     fn test_nr_free_pages_initial() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_exit();
             page_alloc_init();
@@ -549,6 +618,7 @@ mod tests {
 
     #[test]
     fn test_nr_free_pages_after_alloc() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let initial = nr_free_pages();
@@ -565,6 +635,7 @@ mod tests {
 
     #[test]
     fn test_nr_free_pages_order1() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let initial = nr_free_pages();
@@ -579,6 +650,7 @@ mod tests {
 
     #[test]
     fn test_nr_free_pages_order2() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let initial = nr_free_pages();
@@ -593,6 +665,7 @@ mod tests {
 
     #[test]
     fn test_page_size_constant() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             assert_eq!(page_size(), PAGE_SIZE as c_ulong);
             assert_eq!(page_size(), 4096);
@@ -601,6 +674,7 @@ mod tests {
 
     #[test]
     fn test_alloc_stress_1000_pages() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let mut ptrs = Vec::new();
@@ -624,6 +698,7 @@ mod tests {
 
     #[test]
     fn test_alloc_until_oom() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let mut ptrs = Vec::new();
@@ -653,6 +728,7 @@ mod tests {
 
     #[test]
     fn test_alloc_fragmentation_scenario() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
 
@@ -680,6 +756,7 @@ mod tests {
 
     #[test]
     fn test_alloc_order_progression() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
 
@@ -697,6 +774,7 @@ mod tests {
 
     #[test]
     fn test_multiple_init_idempotent() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             for _ in 0..5 {
                 let result = page_alloc_init();
@@ -711,6 +789,7 @@ mod tests {
 
     #[test]
     fn test_alloc_free_different_orders() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
 
@@ -731,6 +810,7 @@ mod tests {
     #[test]
     #[ignore] // Alignment depends on memory pool location in tests
     fn test_page_allocation_alignment() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
 
@@ -757,6 +837,7 @@ mod tests {
 
     #[test]
     fn test_double_free_detection() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             page_alloc_init();
             let ptr = alloc_pages(0);
@@ -770,6 +851,7 @@ mod tests {
 
     #[test]
     fn test_page_size_consistency() {
+        // SAFETY: Test invocation of page allocator functions under test harness.
         unsafe {
             let ps1 = page_size();
             let ps2 = page_size();

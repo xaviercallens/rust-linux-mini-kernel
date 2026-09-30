@@ -121,10 +121,25 @@ pub struct nf_conntrack_timeout {
     pub nla_policy: *const c_void,
 }
 
-pub static mut __UDP_DISCONNECT: *mut c_void = ptr::null_mut();
-pub static mut ICMPV6_ERR_CONVERT: *mut c_void = ptr::null_mut();
-pub static mut INET6_SOCKRAW_OPS: *mut c_void = ptr::null_mut();
-pub static mut IP6_DATAGRAM_CONNECT_V6_ONLY: *mut c_void = ptr::null_mut();
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+pub static __UDP_DISCONNECT: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static ICMPV6_ERR_CONVERT: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static INET6_SOCKRAW_OPS: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static IP6_DATAGRAM_CONNECT_V6_ONLY: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 #[no_mangle]
 pub unsafe extern "C" fn icmpv6_pkt_to_tuple(
@@ -247,8 +262,8 @@ unsafe fn nf_ct_refresh_acct(
 }
 
 unsafe fn nf_icmpv6_pernet(_net: *const c_void) -> *mut nf_icmp_net {
-    static mut DUMMY: nf_icmp_net = nf_icmp_net { timeout: nf_ct_icmpv6_timeout };
-    &raw mut DUMMY
+    static DUMMY: SyncWrapper<nf_icmp_net> = SyncWrapper::new(nf_icmp_net { timeout: nf_ct_icmpv6_timeout });
+    DUMMY.get_mut()
 }
 
 #[allow(dead_code)]

@@ -123,12 +123,11 @@ impl<const CAP: usize> StaticTensorArena<CAP> {
     ///
     /// # Errors
     /// Returns `TensorArenaError::BufferOverflow` if `CAP < FEATURE_DIM`.
-    pub fn activation_slice(&self) -> Result<&mut [i8; FEATURE_DIM], TensorArenaError> {
+    pub fn activation_slice(&mut self) -> Result<&mut [i8; FEATURE_DIM], TensorArenaError> {
         if CAP < FEATURE_DIM {
             return Err(TensorArenaError::BufferOverflow);
         }
-        // SAFETY: In the Ring 0 cooperative single-threaded kernel environment,
-        // each CPU core or inference pass has exclusive access to its designated arena.
+        // SAFETY: With exclusive `&mut self` access, no other references to `self.storage` exist.
         // The storage is aligned to 64 bytes, satisfying i8 alignment (1 byte).
         unsafe {
             let ptr = self.storage.get().cast::<i8>();
@@ -140,14 +139,14 @@ impl<const CAP: usize> StaticTensorArena<CAP> {
     ///
     /// # Errors
     /// Returns `TensorArenaError::BufferOverflow` if `CAP < 64 + HIDDEN_DIM * 4`.
-    pub fn hidden_slice(&self) -> Result<&mut [i32; HIDDEN_DIM], TensorArenaError> {
+    pub fn hidden_slice(&mut self) -> Result<&mut [i32; HIDDEN_DIM], TensorArenaError> {
         const OFFSET: usize = 64;
         const REQ_SIZE: usize = OFFSET + HIDDEN_DIM * core::mem::size_of::<i32>();
         if CAP < REQ_SIZE {
             return Err(TensorArenaError::BufferOverflow);
         }
-        // SAFETY: Offset 64 is 64-byte aligned from a 64-byte aligned base,
-        // which satisfies the 4-byte alignment requirement of i32.
+        // SAFETY: Exclusive `&mut self` guarantees no aliasing references exist. Offset 64
+        // is 64-byte aligned from a 64-byte aligned base, satisfying i32 alignment (4 bytes).
         unsafe {
             let base_ptr = self.storage.get().cast::<u8>();
             let target_ptr = base_ptr.add(OFFSET).cast::<i32>();
@@ -159,13 +158,14 @@ impl<const CAP: usize> StaticTensorArena<CAP> {
     ///
     /// # Errors
     /// Returns `TensorArenaError::BufferOverflow` if `CAP < 384 + 16`.
-    pub fn output_logits_slice(&self) -> Result<&mut [i32; 4], TensorArenaError> {
+    pub fn output_logits_slice(&mut self) -> Result<&mut [i32; 4], TensorArenaError> {
         const OFFSET: usize = 384;
         const REQ_SIZE: usize = OFFSET + 4 * core::mem::size_of::<i32>();
         if CAP < REQ_SIZE {
             return Err(TensorArenaError::BufferOverflow);
         }
-        // SAFETY: Offset 384 is a multiple of 64 (384 = 6 * 64), ensuring 4-byte i32 alignment.
+        // SAFETY: Exclusive `&mut self` guarantees no aliasing. Offset 384 is a multiple of 64
+        // (384 = 6 * 64), ensuring proper 4-byte i32 alignment.
         unsafe {
             let base_ptr = self.storage.get().cast::<u8>();
             let target_ptr = base_ptr.add(OFFSET).cast::<i32>();
@@ -177,11 +177,12 @@ impl<const CAP: usize> StaticTensorArena<CAP> {
     ///
     /// # Errors
     /// Returns `TensorArenaError::BufferOverflow` if `offset + len > CAP`.
-    pub fn subslice_mut(&self, offset: usize, len: usize) -> Result<&mut [u8], TensorArenaError> {
+    pub fn subslice_mut(&mut self, offset: usize, len: usize) -> Result<&mut [u8], TensorArenaError> {
         if offset.checked_add(len).map_or(true, |end| end > CAP) {
             return Err(TensorArenaError::BufferOverflow);
         }
-        // SAFETY: The bounds check verifies [offset, offset + len) is wholly contained in storage.
+        // SAFETY: Exclusive `&mut self` ensures no concurrent access. The bounds check verifies
+        // [offset, offset + len) is wholly contained in storage.
         unsafe {
             let ptr = self.storage.get().cast::<u8>().add(offset);
             Ok(core::slice::from_raw_parts_mut(ptr, len))
@@ -189,8 +190,9 @@ impl<const CAP: usize> StaticTensorArena<CAP> {
     }
 
     /// Zeroizes the entire arena memory using volatile writes.
-    pub fn zeroize(&self) {
-        // SAFETY: The storage is within the valid bounds of the arena.
+    pub fn zeroize(&mut self) {
+        // SAFETY: Exclusive `&mut self` ensures no concurrent reads/writes while zeroing.
+        // The storage is within the valid bounds of the arena.
         unsafe {
             let ptr = self.storage.get().cast::<u8>();
             for i in 0..CAP {
@@ -318,7 +320,7 @@ impl TinyMlDetector {
     /// # Errors
     /// Returns `TensorArenaError::BufferOverflow` if the arena cannot allocate activation slices.
     pub fn execute_with_arena<const CAP: usize>(
-        arena: &StaticTensorArena<CAP>,
+        arena: &mut StaticTensorArena<CAP>,
         window: &ProcessSyscallWindow,
     ) -> Result<Verdict, TensorArenaError> {
         let features = arena.activation_slice()?;
@@ -688,24 +690,30 @@ mod tests {
     /// Verification of REQ-RCD-021: StaticTensorPool Zero-Allocation INT4/INT8 Tensor Inference Arena.
     #[test]
     fn test_req_rcd_021_static_tensor_arena_alignment_and_bounds() {
-        let arena = StaticTensorArena::<512>::new();
+        let mut arena = StaticTensorArena::<512>::new();
 
         // 1. Verify 64-byte alignment
         let ptr = arena.storage.get() as usize;
         assert_eq!(ptr % 64, 0, "Arena base storage must be 64-byte aligned");
 
         // 2. Slices succeed within bounds
-        let act = arena.activation_slice().expect("Activation slice within bounds");
-        assert_eq!(act.len(), FEATURE_DIM);
-        act[0] = 42;
+        {
+            let act = arena.activation_slice().expect("Activation slice within bounds");
+            assert_eq!(act.len(), FEATURE_DIM);
+            act[0] = 42;
+        }
 
-        let hidden = arena.hidden_slice().expect("Hidden slice within bounds");
-        assert_eq!(hidden.len(), HIDDEN_DIM);
-        hidden[0] = 1337;
+        {
+            let hidden = arena.hidden_slice().expect("Hidden slice within bounds");
+            assert_eq!(hidden.len(), HIDDEN_DIM);
+            hidden[0] = 1337;
+        }
 
-        let logits = arena.output_logits_slice().expect("Logits slice within bounds");
-        assert_eq!(logits.len(), 4);
-        logits[0] = 100;
+        {
+            let logits = arena.output_logits_slice().expect("Logits slice within bounds");
+            assert_eq!(logits.len(), 4);
+            logits[0] = 100;
+        }
 
         // 3. Overflow bounds check
         let err = arena.subslice_mut(500, 20);
@@ -718,7 +726,7 @@ mod tests {
 
         // 5. Test arena-based inference pass
         let win = ProcessSyscallWindow::new();
-        let v = TinyMlDetector::execute_with_arena(&arena, &win).expect("Inference executes cleanly");
+        let v = TinyMlDetector::execute_with_arena(&mut arena, &win).expect("Inference executes cleanly");
         assert_eq!(v, Verdict::Pass);
     }
 

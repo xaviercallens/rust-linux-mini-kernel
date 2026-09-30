@@ -141,16 +141,31 @@ pub type nf_nat_pptp_hook_exp_gre_t =
 pub type nf_nat_pptp_hook_expectfn_t = Option<unsafe extern "C" fn(*mut nf_conn, *mut nf_conntrack_expect)>;
 
 // Exported symbols
-pub static mut nf_nat_pptp_hook_outbound: nf_nat_pptp_hook_outbound_t = None;
-pub static mut nf_nat_pptp_hook_inbound: nf_nat_pptp_hook_inbound_t = None;
-pub static mut nf_nat_pptp_hook_exp_gre: nf_nat_pptp_hook_exp_gre_t = None;
-pub static mut nf_nat_pptp_hook_expectfn: nf_nat_pptp_hook_expectfn_t = None;
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+pub static nf_nat_pptp_hook_outbound: SyncWrapper<nf_nat_pptp_hook_outbound_t> = SyncWrapper::new(None);
+pub static nf_nat_pptp_hook_inbound: SyncWrapper<nf_nat_pptp_hook_inbound_t> = SyncWrapper::new(None);
+pub static nf_nat_pptp_hook_exp_gre: SyncWrapper<nf_nat_pptp_hook_exp_gre_t> = SyncWrapper::new(None);
+pub static nf_nat_pptp_hook_expectfn: SyncWrapper<nf_nat_pptp_hook_expectfn_t> = SyncWrapper::new(None);
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct spinlock_t { _private: [u8; 0] }
 
-pub static mut nf_pptp_lock: spinlock_t = spinlock_t { _private: [] };
+pub static nf_pptp_lock: SyncWrapper<spinlock_t> = SyncWrapper::new(spinlock_t { _private: [] });
 
 static NF_PPTP_LOCK: spinlock_t = spinlock_t { _private: [] };
 
@@ -185,7 +200,7 @@ pub unsafe extern "C" fn pptp_expectfn(ct: *mut nf_conn, exp: *mut nf_conntrack_
     (*ct).proto.gre.timeout = PPTP_GRE_TIMEOUT as c_uint;
     (*ct).proto.gre.stream_timeout = PPTP_GRE_STREAM_TIMEOUT as c_uint;
 
-    let nf_nat_pptp_expectfn = nf_nat_pptp_hook_expectfn;
+    let nf_nat_pptp_expectfn = *nf_nat_pptp_hook_expectfn.get_mut();
     if nf_nat_pptp_expectfn.is_some() && !(*ct).master.is_null() && (*(*ct).master).status & 1 != 0
     {
         nf_nat_pptp_expectfn.unwrap()(ct, exp);
@@ -302,16 +317,16 @@ pub unsafe extern "C" fn nf_ct_invert_tuple(
 #[no_mangle]
 pub unsafe extern "C" fn nf_conntrack_pptp_init() -> c_int {
     let _ = &nf_pptp_lock;
-    nf_nat_pptp_hook_expectfn = Some(pptp_expectfn);
+    *nf_nat_pptp_hook_expectfn.get_mut() = Some(pptp_expectfn);
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_conntrack_pptp_fini() {
-    nf_nat_pptp_hook_expectfn = None;
-    nf_nat_pptp_hook_outbound = None;
-    nf_nat_pptp_hook_inbound = None;
-    nf_nat_pptp_hook_exp_gre = None;
+    *nf_nat_pptp_hook_expectfn.get_mut() = None;
+    *nf_nat_pptp_hook_outbound.get_mut() = None;
+    *nf_nat_pptp_hook_inbound.get_mut() = None;
+    *nf_nat_pptp_hook_exp_gre.get_mut() = None;
 }
 
 #[no_mangle]

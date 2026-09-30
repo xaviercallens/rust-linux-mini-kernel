@@ -109,9 +109,26 @@ pub struct BpfStructOps {
 unsafe impl Sync for BpfStructOps {}
 unsafe impl Sync for BpfVerifierOps {}
 
+// SyncWrapper provides a thread-safe UnsafeCell wrapper for FFI globals
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        // For FFI globals, the kernel handles external synchronization.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 // Offset tables
-static mut OPTIONAL_OPS: [c_uint; 9] = [0; 9];
-static mut UNSUPPORTED_OPS: [c_uint; 1] = [0; 1];
+static OPTIONAL_OPS: SyncWrapper<[c_uint; 9]> = SyncWrapper::new([0; 9]);
+static UNSUPPORTED_OPS: SyncWrapper<[c_uint; 1]> = SyncWrapper::new([0; 1]);
 
 // External kernel symbols
 unsafe extern "C" {
@@ -142,13 +159,13 @@ unsafe extern "C" {
 
     static bpf_sk_storage_get_proto: BpfFuncProto;
     static bpf_sk_storage_delete_proto: BpfFuncProto;
-    static mut btf_vmlinux: *mut Btf;
+    static btf_vmlinux: core::cell::UnsafeCell<*mut Btf>;
 }
 
 // Global variables
-static mut TCP_SOCK_TYPE: *mut BtfType = ptr::null_mut();
-static mut TCP_SOCK_ID: c_uint = 0;
-static mut SOCK_ID: c_uint = 0;
+static TCP_SOCK_TYPE: SyncWrapper<*mut BtfType> = SyncWrapper::new(ptr::null_mut());
+static TCP_SOCK_ID: SyncWrapper<c_uint> = SyncWrapper::new(0);
+static SOCK_ID: SyncWrapper<c_uint> = SyncWrapper::new(0);
 
 #[no_mangle]
 pub unsafe extern "C" fn bpf_tcp_send_ack(tp: *mut tcp_sock, rcv_nxt: u32) -> c_int {
@@ -159,9 +176,10 @@ pub unsafe extern "C" fn bpf_tcp_send_ack(tp: *mut tcp_sock, rcv_nxt: u32) -> c_
 #[no_mangle]
 pub unsafe extern "C" fn is_unsupported(member_offset: c_uint) -> bool {
     let mut i: usize = 0;
+    let unsupported_ops = UNSUPPORTED_OPS.get_mut();
 
     while i < 1 {
-        if member_offset == UNSUPPORTED_OPS[i] {
+        if member_offset == unsupported_ops[i] {
             return true;
         }
         i += 1;
@@ -173,9 +191,10 @@ pub unsafe extern "C" fn is_unsupported(member_offset: c_uint) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn is_optional(member_offset: c_uint) -> bool {
     let mut i: usize = 0;
+    let optional_ops = OPTIONAL_OPS.get_mut();
 
     while i < 9 {
-        if member_offset == OPTIONAL_OPS[i] {
+        if member_offset == optional_ops[i] {
             return true;
         }
         i += 1;
@@ -208,9 +227,9 @@ pub unsafe extern "C" fn bpf_tcp_ca_is_valid_access(off: c_int, size: c_int, typ
         return false;
     }
 
-    if (*info).reg_type == 1 && (*info).btf_id == SOCK_ID {
+    if (*info).reg_type == 1 && (*info).btf_id == *SOCK_ID.get_mut() {
         // promote it to tcp_sock
-        (*info).btf_id = TCP_SOCK_ID;
+        (*info).btf_id = *TCP_SOCK_ID.get_mut();
     }
 
     true
@@ -222,7 +241,7 @@ pub unsafe extern "C" fn bpf_tcp_ca_btf_struct_access(log: *mut BpfVerifierLog, 
         return btf_struct_access(log, btf, t, off, size, atype, next_btf_id);
     }
 
-    if t != TCP_SOCK_TYPE {
+    if t != *TCP_SOCK_TYPE.get_mut() {
         bpf_log(log, b"only read is supported\0" as *const u8);
         return EACCES;
     }
@@ -282,7 +301,7 @@ pub unsafe extern "C" fn bpf_tcp_ca_btf_struct_access(log: *mut BpfVerifierLog, 
 #[no_mangle]
 pub unsafe extern "C" fn bpf_tcp_ca_get_func_proto(func_id: c_int, _prog: *const BpfProg) -> *const BpfFuncProto {
     match func_id {
-        1 => &BPF_TCP_SEND_ACK_PROTO as *const BpfFuncProto, // BPF_FUNC_tcp_send_ack
+        1 => BPF_TCP_SEND_ACK_PROTO.get_mut() as *const BpfFuncProto, // BPF_FUNC_tcp_send_ack
         2 => &bpf_sk_storage_get_proto as *const BpfFuncProto, // BPF_FUNC_sk_storage_get
         3 => &bpf_sk_storage_delete_proto as *const BpfFuncProto, // BPF_FUNC_sk_storage_delete
         _ => bpf_base_func_proto(func_id),
@@ -320,7 +339,7 @@ pub unsafe extern "C" fn bpf_tcp_ca_init_member(t: *const BtfType, member: *cons
         _ => {}
     }
 
-    if !btf_type_resolve_func_ptr(btf_vmlinux, (*member).type_field, ptr::null_mut()) {
+    if !btf_type_resolve_func_ptr(*btf_vmlinux.get(), (*member).type_field, ptr::null_mut()) {
         return 0;
     }
 
@@ -385,12 +404,12 @@ pub static BPF_TCP_CA_OPS: BpfStructOps = BpfStructOps {
 
 // BPF verifier ops definition
 #[no_mangle]
-pub static mut bpf_tcp_ca_verifier_ops: BpfVerifierOps = BpfVerifierOps {
+pub static bpf_tcp_ca_verifier_ops: SyncWrapper<BpfVerifierOps> = SyncWrapper::new(BpfVerifierOps {
     get_func_proto: bpf_tcp_ca_get_func_proto_wrapper,
     is_valid_access: bpf_tcp_ca_is_valid_access_wrapper,
     btf_struct_access: bpf_tcp_ca_btf_struct_access_wrapper,
     check_kfunc_call: bpf_tcp_ca_check_kfunc_call_wrapper,
-};
+});
 
 // Helper functions
 #[no_mangle]
@@ -422,10 +441,10 @@ pub unsafe extern "C" fn bpf_base_func_proto(_func_id: c_int) -> *const BpfFuncP
 }
 
 // BPF function proto
-static mut BPF_TCP_SEND_ACK_PROTO: BpfFuncProto = BpfFuncProto {
+static BPF_TCP_SEND_ACK_PROTO: SyncWrapper<BpfFuncProto> = SyncWrapper::new(BpfFuncProto {
     // Actual fields would be initialized with appropriate values
     _private: [0; 0],
-};
+});
 
 
 // Test cases (conditional compilation)

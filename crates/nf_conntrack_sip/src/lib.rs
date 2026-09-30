@@ -406,8 +406,25 @@ pub unsafe extern "C" fn ct_sip_parse_request(ct: *const nf_conn, dptr: *const u
     1
 }
 
+// SyncWrapper provides a thread-safe UnsafeCell wrapper for FFI globals
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        // For FFI globals, the kernel handles external synchronization.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 #[no_mangle]
-pub static mut NF_NAT_SIP_HOOKS: *mut nf_nat_sip_hooks = ptr::null_mut();
+pub static NF_NAT_SIP_HOOKS: SyncWrapper<*mut nf_nat_sip_hooks> = SyncWrapper::new(ptr::null_mut());
 
 // Helper functions (would be implemented in C headers)
 #[no_mangle]
@@ -434,12 +451,12 @@ pub unsafe extern "C" fn pr_debug(_fmt: *const u8) {
 }
 
 // Module parameters (simplified)
-static mut PORTS: [u16; 8] = [0; 8];
-static mut PORTS_C: usize = 0;
-static mut SIP_TIMEOUT_VAR: u32 = 1200; // Renamed to avoid conflict with const
-static mut SIP_DIRECT_SIGNALLING: c_int = 1;
-static mut SIP_DIRECT_MEDIA: c_int = 1;
-static mut SIP_EXTERNAL_MEDIA: c_int = 0;
+static PORTS: SyncWrapper<[u16; 8]> = SyncWrapper::new([0; 8]);
+static PORTS_C: SyncWrapper<usize> = SyncWrapper::new(0);
+static SIP_TIMEOUT_VAR: SyncWrapper<u32> = SyncWrapper::new(1200);
+static SIP_DIRECT_SIGNALLING: SyncWrapper<c_int> = SyncWrapper::new(1);
+static SIP_DIRECT_MEDIA: SyncWrapper<c_int> = SyncWrapper::new(1);
+static SIP_EXTERNAL_MEDIA: SyncWrapper<c_int> = SyncWrapper::new(0);
 
 // These would be implemented with proper module_param macros in a real kernel module
 #[no_mangle]

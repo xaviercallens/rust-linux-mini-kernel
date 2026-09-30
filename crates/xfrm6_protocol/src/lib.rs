@@ -5,6 +5,21 @@
 #![allow(non_snake_case)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::{ptr, ffi::{c_int, c_char}, sync::atomic::{AtomicPtr, Ordering}};
 use kernel_types::*;
 
@@ -52,9 +67,9 @@ pub struct xfrm_input_afinfo {
     pub callback: unsafe extern "C" fn(*mut sk_buff, u8, c_int) -> c_int,
 }
 
-static ESP6_HANDLERS: AtomicPtr<xfrm6_protocol> = AtomicPtr::new(ptr::null_mut());
-static AH6_HANDLERS: AtomicPtr<xfrm6_protocol> = AtomicPtr::new(ptr::null_mut());
-static IPCOMP6_HANDLERS: AtomicPtr<xfrm6_protocol> = AtomicPtr::new(ptr::null_mut());
+static ESP6_HANDLERS: SyncWrapper<AtomicPtr<xfrm6_protocol>> = SyncWrapper::new(AtomicPtr::new(ptr::null_mut()));
+static AH6_HANDLERS: SyncWrapper<AtomicPtr<xfrm6_protocol>> = SyncWrapper::new(AtomicPtr::new(ptr::null_mut()));
+static IPCOMP6_HANDLERS: SyncWrapper<AtomicPtr<xfrm6_protocol>> = SyncWrapper::new(AtomicPtr::new(ptr::null_mut()));
 
 // Dummy mutex implementation
 #[repr(C)]
@@ -63,13 +78,13 @@ impl Mutex {
     fn lock(&mut self) {}
     fn unlock(&mut self) {}
 }
-static mut XFRM6_PROTOCOL_MUTEX: Mutex = Mutex { _private: 0 };
+static XFRM6_PROTOCOL_MUTEX: SyncWrapper<Mutex> = SyncWrapper::new(Mutex { _private: 0 });
 
 unsafe fn proto_handlers(protocol: u8) -> *mut AtomicPtr<xfrm6_protocol> {
     match protocol {
-        IPPROTO_ESP => &ESP6_HANDLERS as *const AtomicPtr<xfrm6_protocol> as *mut AtomicPtr<xfrm6_protocol>,
-        IPPROTO_AH => &AH6_HANDLERS as *const AtomicPtr<xfrm6_protocol> as *mut AtomicPtr<xfrm6_protocol>,
-        IPPROTO_COMP => &IPCOMP6_HANDLERS as *const AtomicPtr<xfrm6_protocol> as *mut AtomicPtr<xfrm6_protocol>,
+        IPPROTO_ESP => ESP6_HANDLERS.get_mut() as *const AtomicPtr<xfrm6_protocol> as *mut AtomicPtr<xfrm6_protocol>,
+        IPPROTO_AH => AH6_HANDLERS.get_mut() as *const AtomicPtr<xfrm6_protocol> as *mut AtomicPtr<xfrm6_protocol>,
+        IPPROTO_COMP => IPCOMP6_HANDLERS.get_mut() as *const AtomicPtr<xfrm6_protocol> as *mut AtomicPtr<xfrm6_protocol>,
         _ => ptr::null_mut(),
     }
 }
@@ -181,7 +196,7 @@ pub unsafe extern "C" fn xfrm6_protocol_register(
         return EINVAL;
     }
 
-    let mutex = &mut XFRM6_PROTOCOL_MUTEX;
+    let mutex = XFRM6_PROTOCOL_MUTEX.get_mut();
     mutex.lock();
 
     let t = (*headp).load(Ordering::Acquire);
@@ -238,7 +253,7 @@ pub unsafe extern "C" fn xfrm6_protocol_deregister(
         return EINVAL;
     }
 
-    let mutex = &mut XFRM6_PROTOCOL_MUTEX;
+    let mutex = XFRM6_PROTOCOL_MUTEX.get_mut();
     mutex.lock();
 
     let mut t = (*headp).load(Ordering::Acquire);
@@ -282,44 +297,44 @@ pub unsafe extern "C" fn xfrm6_protocol_deregister(
 // Helper functions (simplified for kernel compatibility)
 unsafe fn netproto(protocol: u8) -> *mut inet6_protocol {
     match protocol {
-        IPPROTO_ESP => &ESP6_PROTOCOL as *const inet6_protocol as *mut inet6_protocol,
-        IPPROTO_AH => &AH6_PROTOCOL as *const inet6_protocol as *mut inet6_protocol,
-        IPPROTO_COMP => &IPCOMP6_PROTOCOL as *const inet6_protocol as *mut inet6_protocol,
+        IPPROTO_ESP => ESP6_PROTOCOL.get_mut() as *const inet6_protocol as *mut inet6_protocol,
+        IPPROTO_AH => AH6_PROTOCOL.get_mut() as *const inet6_protocol as *mut inet6_protocol,
+        IPPROTO_COMP => IPCOMP6_PROTOCOL.get_mut() as *const inet6_protocol as *mut inet6_protocol,
         _ => ptr::null_mut(),
     }
 }
 
-static mut ESP6_PROTOCOL: inet6_protocol = inet6_protocol {
+static ESP6_PROTOCOL: SyncWrapper<inet6_protocol> = SyncWrapper::new(inet6_protocol {
     handler: xfrm6_esp_rcv,
     err_handler: xfrm6_esp_err,
     flags: INET6_PROTO_NOPOLICY,
-};
+});
 
-static mut AH6_PROTOCOL: inet6_protocol = inet6_protocol {
+static AH6_PROTOCOL: SyncWrapper<inet6_protocol> = SyncWrapper::new(inet6_protocol {
     handler: xfrm6_ah_rcv,
     err_handler: xfrm6_ah_err,
     flags: INET6_PROTO_NOPOLICY,
-};
+});
 
-static mut IPCOMP6_PROTOCOL: inet6_protocol = inet6_protocol {
+static IPCOMP6_PROTOCOL: SyncWrapper<inet6_protocol> = SyncWrapper::new(inet6_protocol {
     handler: xfrm6_ipcomp_rcv,
     err_handler: xfrm6_ipcomp_err,
     flags: INET6_PROTO_NOPOLICY,
-};
+});
 
-static mut XFRM6_INPUT_AFINFO: xfrm_input_afinfo = xfrm_input_afinfo {
+static XFRM6_INPUT_AFINFO: SyncWrapper<xfrm_input_afinfo> = SyncWrapper::new(xfrm_input_afinfo {
     family: AF_INET6,
     callback: xfrm6_rcv_cb,
-};
+});
 
 #[no_mangle]
 pub unsafe extern "C" fn xfrm6_protocol_init() -> c_int {
-    xfrm_input_register_afinfo(&raw mut XFRM6_INPUT_AFINFO)
+    xfrm_input_register_afinfo(XFRM6_INPUT_AFINFO.get_mut())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn xfrm6_protocol_fini() {
-    xfrm_input_unregister_afinfo(&raw mut XFRM6_INPUT_AFINFO)
+    xfrm_input_unregister_afinfo(XFRM6_INPUT_AFINFO.get_mut())
 }
 
 // Dummy implementations for required kernel functions

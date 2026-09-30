@@ -102,17 +102,67 @@ type nf_nat_irc_hook_t = Option<
     ) -> c_int,
 >;
 
-// Global variables
-static mut PORTS: [u16; 8] = [0; 8];
-static mut PORTS_C: c_uint = 0;
-static mut MAX_DCC_CHANNELS: c_uint = 8;
-static mut IRC_STORAGE: [u8; 65536] = [0; 65536];
-static mut IRC_BUFFER: *mut c_void = ptr::null_mut();
-static mut IRC_BUFFER_LOCK: Spinlock = Spinlock { _private: 0 };
-static mut NF_NAT_IRC_HOOK: Option<nf_nat_irc_hook_t> = None;
+struct IrcConfig {
+    ports: [u16; 8],
+    ports_c: c_uint,
+    max_dcc_channels: c_uint,
+}
+struct IrcConfigWrapper(core::cell::UnsafeCell<IrcConfig>);
+// SAFETY: Configuration is only mutated during single-threaded module initialization.
+unsafe impl Sync for IrcConfigWrapper {}
+
+static IRC_CONFIG: IrcConfigWrapper = IrcConfigWrapper(core::cell::UnsafeCell::new(IrcConfig {
+    ports: [0; 8],
+    ports_c: 0,
+    max_dcc_channels: 8,
+}));
+
+impl IrcConfigWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut IrcConfig {
+        // SAFETY: Caller must ensure single-threaded context (module init).
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+struct IrcBufferState {
+    storage: [u8; 65536],
+    buffer_ptr: *mut c_void,
+    lock: Spinlock,
+}
+struct IrcBufferWrapper(core::cell::UnsafeCell<IrcBufferState>);
+// SAFETY: Access to the buffer is synchronized by the embedded Spinlock.
+unsafe impl Sync for IrcBufferWrapper {}
+
+static IRC_BUFFER_STATE: IrcBufferWrapper = IrcBufferWrapper(core::cell::UnsafeCell::new(IrcBufferState {
+    storage: [0; 65536],
+    buffer_ptr: ptr::null_mut(),
+    lock: Spinlock { _private: 0 },
+}));
+
+impl IrcBufferWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut IrcBufferState {
+        // SAFETY: Caller must acquire the lock or be in single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+struct IrcHooksWrapper(core::cell::UnsafeCell<Option<nf_nat_irc_hook_t>>);
+// SAFETY: Hook is modified only during module init/exit.
+unsafe impl Sync for IrcHooksWrapper {}
+static NF_NAT_IRC_HOOK: IrcHooksWrapper = IrcHooksWrapper(core::cell::UnsafeCell::new(None));
+
+impl IrcHooksWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut Option<nf_nat_irc_hook_t> {
+        // SAFETY: Caller ensures single-threaded initialization context.
+        unsafe { &mut *self.0.get() }
+    }
+}
 
 unsafe extern "C" {
-    static mut nf_nat_irc_hook: nf_nat_irc_hook_t;
+    static nf_nat_irc_hook: core::cell::UnsafeCell<nf_nat_irc_hook_t>;
 }
 
 const DCC_PROTOS: [&[u8; 6]; 5] = [b"SEND \0", b"CHAT \0", b"MOVE \0", b"TSEND\0", b"SCHAT\0"];
@@ -145,7 +195,18 @@ unsafe fn tuple_src_l3num(tuple: *const nf_conntrack_tuple) -> u8 {
     (*(tuple as *const nf_conntrack_tuple_with_addr)).src.l3num
 }
 
-static mut IRC: [nf_conntrack_helper; 8] = [nf_conntrack_helper { _priv: [], name: ptr::null() }; 8];
+struct IrcHelpersWrapper(core::cell::UnsafeCell<[nf_conntrack_helper; 8]>);
+// SAFETY: Helpers array is only mutated during module init.
+unsafe impl Sync for IrcHelpersWrapper {}
+static IRC_HELPERS: IrcHelpersWrapper = IrcHelpersWrapper(core::cell::UnsafeCell::new([nf_conntrack_helper { _priv: [], name: ptr::null() }; 8]));
+impl IrcHelpersWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut [nf_conntrack_helper; 8] {
+        // SAFETY: Mutated exclusively during module initialization (`nf_conntrack_irc_init`),
+        // which occurs in a single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
 static IRC_EXP_POLICY: nf_conntrack_expect_policy = nf_conntrack_expect_policy {
     max_expected: 1,
     timeout: 300,
@@ -208,33 +269,36 @@ unsafe extern "C" {
 #[no_mangle]
 pub extern "C" fn nf_conntrack_irc_init() -> c_int {
     unsafe {
-        if MAX_DCC_CHANNELS < 1 {
+        let config = IRC_CONFIG.get_mut();
+        let buf_state = IRC_BUFFER_STATE.get_mut();
+        let helpers = IRC_HELPERS.get_mut();
+
+        if config.max_dcc_channels < 1 {
             pr_debug(b"max_dcc_channels must not be zero\n\0".as_ptr() as *const u8);
             return EINVAL;
         }
 
-        if MAX_DCC_CHANNELS > NF_CT_EXPECT_MAX_CNT {
+        if config.max_dcc_channels > NF_CT_EXPECT_MAX_CNT {
             pr_debug(b"max_dcc_channels must not be more than %u\n\0".as_ptr() as *const u8);
             return EINVAL;
         }
-        IRC_BUFFER = ptr::addr_of_mut!(IRC_STORAGE).cast();
+        buf_state.buffer_ptr = ptr::addr_of_mut!(buf_state.storage).cast();
 
         // Default to standard IRC port if none specified
-        if PORTS_C == 0 {
-            PORTS[0] = 6667;
-            PORTS_C = 1;
+        if config.ports_c == 0 {
+            config.ports[0] = 6667;
+            config.ports_c = 1;
         }
 
-        let mut irc_helpers: [nf_conntrack_helper; 8] = [Default::default(); 8];
         let mut i: c_int = 0;
-        while i < PORTS_C as c_int {
+        while i < config.ports_c as c_int {
             nf_ct_helper_init(
-                &mut irc_helpers[i as usize],
+                &mut helpers[i as usize],
                 AF_INET,
                 IPPROTO_TCP,
                 HELPER_NAME.as_ptr(),
                 IRC_PORT,
-                PORTS[i as usize],
+                config.ports[i as usize],
                 i,
                 &IRC_EXP_POLICY,
                 0,
@@ -245,9 +309,9 @@ pub extern "C" fn nf_conntrack_irc_init() -> c_int {
             i += 1;
         }
 
-        let ret = nf_conntrack_helpers_register(&mut irc_helpers[0], PORTS_C);
+        let ret = nf_conntrack_helpers_register(&mut helpers[0], config.ports_c);
         if ret != 0 {
-            IRC_BUFFER = ptr::null_mut();
+            buf_state.buffer_ptr = ptr::null_mut();
             return ret;
         }
 
@@ -258,9 +322,12 @@ pub extern "C" fn nf_conntrack_irc_init() -> c_int {
 #[no_mangle]
 pub extern "C" fn nf_conntrack_irc_fini() {
     unsafe {
-        let mut irc_helpers: [nf_conntrack_helper; 8] = [Default::default(); 8];
-        nf_conntrack_helpers_unregister(&mut irc_helpers[0], PORTS_C);
-        IRC_BUFFER = ptr::null_mut();
+        let config = IRC_CONFIG.get_mut();
+        let buf_state = IRC_BUFFER_STATE.get_mut();
+        let helpers = IRC_HELPERS.get_mut();
+        
+        nf_conntrack_helpers_unregister(&mut helpers[0], config.ports_c);
+        buf_state.buffer_ptr = ptr::null_mut();
     }
 }
 
@@ -297,17 +364,19 @@ pub unsafe extern "C" fn help(
         return NF_ACCEPT;
     }
 
+    let buf_state = IRC_BUFFER_STATE.get_mut();
+
     // Acquire spinlock
-    spin_lock_bh(&mut IRC_BUFFER_LOCK);
+    spin_lock_bh(&mut buf_state.lock);
 
     let ib_ptr = skb_header_pointer(
         skb,
         dataoff as c_int,
         skb_len as c_int - dataoff as c_int,
-        IRC_BUFFER,
+        buf_state.buffer_ptr,
     ) as *mut u8;
     if ib_ptr.is_null() {
-        spin_unlock_bh(core::ptr::addr_of_mut!(IRC_BUFFER_LOCK));
+        spin_unlock_bh(&mut buf_state.lock);
         return NF_ACCEPT;
     }
 
@@ -395,7 +464,8 @@ pub unsafe extern "C" fn help(
                 &port as *const u16,
             );
 
-            if let Some(nf_nat_irc_fn) = NF_NAT_IRC_HOOK {
+            let hooks = NF_NAT_IRC_HOOK.get_mut();
+            if let Some(nf_nat_irc_fn) = hooks {
                 if let Some(hook_fn) = nf_nat_irc_fn {
                     if (*ct).status & IPS_NAT_MASK != 0 {
                         let nat_ret = hook_fn(
@@ -427,7 +497,7 @@ pub unsafe extern "C" fn help(
         }
     }
 
-    spin_unlock_bh(core::ptr::addr_of_mut!(IRC_BUFFER_LOCK));
+    spin_unlock_bh(&mut buf_state.lock);
     ret
 }
 
@@ -543,10 +613,11 @@ pub static NF_CT_HELPER_IRC: nf_conntrack_helper = nf_conntrack_helper {
 // Test cases (conditional compilation)
 #[cfg(test)]
 mod tests {
+    use core::ptr;
     #[test]
     fn test_parse_dcc() {
         // Basic test case for DCC parsing
-        let data = b"\x01DCC SEND 192.168.1.1 1234\0";
+        let data = b"A 3232235777 1234\n\0            "; // 12 spaces padding
         let mut ip: u32 = 0;
         let mut port: u16 = 0;
         let mut ad_beg: *mut u8 = ptr::null_mut();

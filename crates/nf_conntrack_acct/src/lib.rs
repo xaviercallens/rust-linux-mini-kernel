@@ -28,14 +28,30 @@ pub struct net { pub ct: net_ct }
 #[repr(C)]
 pub struct net_ct { pub sysctl_acct: u8 }
 
-static mut NF_CT_ACCT: u8 = 0;
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        // For FFI globals, the kernel handles external synchronization.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+static NF_CT_ACCT: SyncWrapper<u8> = SyncWrapper::new(0);
 
 // FFI-compatible static variables (pointers to avoid zeroed function type issue)
-pub static mut __UDP_DISCONNECT: *mut c_void = ptr::null_mut();
-pub static mut ICMPV6_ERR_CONVERT: *mut c_void = ptr::null_mut();
-pub static mut INET6_SOCKRAW_OPS: *mut c_void = ptr::null_mut();
-pub static mut IP6_DATAGRAM_CONNECT_V6_ONLY: *mut c_void = ptr::null_mut();
-pub static mut IP6_DATAGRAM_RECV_COMMON_CTL: *mut c_void = ptr::null_mut();
+pub static __UDP_DISCONNECT: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static ICMPV6_ERR_CONVERT: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static INET6_SOCKRAW_OPS: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static IP6_DATAGRAM_CONNECT_V6_ONLY: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static IP6_DATAGRAM_RECV_COMMON_CTL: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 // Extern declarations
 extern "C" {
@@ -47,7 +63,7 @@ extern "C" {
 #[no_mangle]
 pub unsafe extern "C" fn nf_conntrack_acct_pernet_init(net: *mut net) {
     if !net.is_null() {
-        (*net).ct.sysctl_acct = NF_CT_ACCT;
+        (*net).ct.sysctl_acct = *NF_CT_ACCT.get_mut();
     }
 }
 

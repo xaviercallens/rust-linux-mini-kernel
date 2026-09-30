@@ -87,6 +87,8 @@ impl<T, const CAP: usize> LockFreeAuditRingBuffer<T, CAP> {
         }
 
         let slot = head & (CAP - 1);
+        // SAFETY: slot is strictly bounded by (CAP - 1) via power-of-two mask. The head atomic
+        // is updated with Release ordering after the write, guaranteeing single-producer exclusivity.
         unsafe {
             let buffer_ptr = self.buffer.get() as *mut MaybeUninit<T>;
             (*buffer_ptr.add(slot)).write(item);
@@ -121,6 +123,8 @@ impl<T, const CAP: usize> LockFreeAuditRingBuffer<T, CAP> {
         }
 
         let slot = head & (CAP - 1);
+        // SAFETY: slot is strictly bounded by (CAP - 1). Access is localized to the producer thread,
+        // and head is incremented with Release ordering.
         unsafe {
             let buffer_ptr = self.buffer.get() as *mut MaybeUninit<T>;
             (*buffer_ptr.add(slot)).write(item);
@@ -142,6 +146,8 @@ impl<T, const CAP: usize> LockFreeAuditRingBuffer<T, CAP> {
         }
 
         let slot = tail & (CAP - 1);
+        // SAFETY: slot is strictly bounded by (CAP - 1). Because tail != head under Acquire ordering,
+        // the slot contains a valid, initialized item previously committed by push.
         let item = unsafe {
             let buffer_ptr = self.buffer.get() as *const MaybeUninit<T>;
             (*buffer_ptr.add(slot)).assume_init_read()

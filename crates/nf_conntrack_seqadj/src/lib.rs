@@ -79,6 +79,7 @@ pub const TCPOLEN_SACK_PERBLOCK: usize = 8;
 fn after(a: __be32, b: __be32) -> bool { (b.wrapping_sub(a) as i32) < 0 }
 
 #[unsafe(no_mangle)]
+#[cfg(not(test))]
 pub unsafe extern "C" fn rust_eh_personality() {}
 
 #[unsafe(no_mangle)]

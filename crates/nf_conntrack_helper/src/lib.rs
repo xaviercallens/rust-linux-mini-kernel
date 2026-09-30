@@ -20,8 +20,7 @@ pub const ENOMEM: c_int = -12;
 pub const ENOSYS: c_int = -38;
 pub const ENOENT: c_int = -2;
 
-// Hash table size for connection tracking helpers
-static mut nf_ct_helper_hsize: c_uint = 256;
+static NF_CT_HELPER_HSIZE_INTERNAL: SyncWrapper<c_uint> = SyncWrapper::new(256);
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -104,15 +103,32 @@ pub struct nf_ct_helper_expectfn {
 #[derive(Copy, Clone)]
 pub struct Mutex { _priv: u8 }
 
+// SyncWrapper provides a thread-safe UnsafeCell wrapper for FFI globals
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        // For FFI globals, the kernel handles external synchronization.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 // Global variables
-pub static mut NF_CT_HELPER_COUNT: c_uint = 0;
-pub static mut NF_CT_AUTO_ASSIGN_HELPER: u8 = 0;
-pub static mut NF_CT_NAT_HELPERS: list_head = list_head {
+pub static NF_CT_HELPER_COUNT: SyncWrapper<c_uint> = SyncWrapper::new(0);
+pub static NF_CT_AUTO_ASSIGN_HELPER: SyncWrapper<u8> = SyncWrapper::new(0);
+pub static NF_CT_NAT_HELPERS: SyncWrapper<list_head> = SyncWrapper::new(list_head {
     next: ptr::null_mut(),
     prev: ptr::null_mut(),
-};
-pub static mut NF_CT_HELPER_MUTEX: Mutex = Mutex { _priv: 0 };
-pub static mut NF_CT_NAT_HELPERS_MUTEX: Mutex = Mutex { _priv: 0 };
+});
+pub static NF_CT_HELPER_MUTEX: SyncWrapper<Mutex> = SyncWrapper::new(Mutex { _priv: 0 });
+pub static NF_CT_NAT_HELPERS_MUTEX: SyncWrapper<Mutex> = SyncWrapper::new(Mutex { _priv: 0 });
 
 #[inline(always)]
 unsafe fn helper_from_hnode(node: *mut hlist_node) -> *mut nf_conntrack_helper {
@@ -155,7 +171,7 @@ unsafe fn strcmp(a: *const c_char, b: *const c_char) -> c_int {
 
 #[no_mangle]
 pub unsafe extern "C" fn helper_hash(tuple: *const nf_conntrack_tuple) -> c_uint {
-    if tuple.is_null() || nf_ct_helper_hsize == 0 {
+    if tuple.is_null() || *NF_CT_HELPER_HSIZE_INTERNAL.get_mut() == 0 {
         return 0;
     }
 
@@ -163,7 +179,7 @@ pub unsafe extern "C" fn helper_hash(tuple: *const nf_conntrack_tuple) -> c_uint
     let protonum = (*tuple).dst.protonum as c_uint;
     let src_all = (*tuple).src.all as c_uint;
 
-    let hash = (((l3num << 8) | protonum) ^ src_all) % NF_CT_HELPER_HSIZE;
+    let hash = (((l3num << 8) | protonum) ^ src_all) % *NF_CT_HELPER_HSIZE.get_mut();
     hash
 }
 
@@ -171,12 +187,13 @@ pub unsafe extern "C" fn helper_hash(tuple: *const nf_conntrack_tuple) -> c_uint
 pub unsafe extern "C" fn __nf_ct_helper_find(
     tuple: *const nf_conntrack_tuple,
 ) -> *mut nf_conntrack_helper {
-    if tuple.is_null() || NF_CT_HELPER_COUNT == 0 {
+    if tuple.is_null() || *NF_CT_HELPER_COUNT.get_mut() == 0 {
         return ptr::null_mut();
     }
 
     let h = helper_hash(tuple);
-    let head = &mut *NF_CT_HELPER_HASH.offset(h as isize);
+    let hash_ptr = *NF_CT_HELPER_HASH.get_mut();
+    let head = &mut *hash_ptr.offset(h as isize);
 
     let mut node = (*head).first;
     let mask = nf_conntrack_tuple_mask {
@@ -204,13 +221,15 @@ pub unsafe extern "C" fn __nf_conntrack_helper_find(
     l3num: u8,
     protonum: u8,
 ) -> *mut nf_conntrack_helper {
-    if name.is_null() || NF_CT_HELPER_COUNT == 0 || NF_CT_HELPER_HASH.is_null() {
+    let hash_ptr = *NF_CT_HELPER_HASH.get_mut();
+    if name.is_null() || *NF_CT_HELPER_COUNT.get_mut() == 0 || hash_ptr.is_null() {
         return ptr::null_mut();
     }
 
+    let hsize = *NF_CT_HELPER_HSIZE.get_mut();
     let mut i = 0;
-    while i < NF_CT_HELPER_HSIZE {
-        let head = &*NF_CT_HELPER_HASH.offset(i as isize);
+    while i < hsize {
+        let head = &*hash_ptr.offset(i as isize);
         let mut node = (*head).first;
         while !node.is_null() {
             let helper = helper_from_hnode(node);
@@ -314,9 +333,9 @@ unsafe fn refcount_dec(refcnt: &AtomicUsize) {
 
 // Exports
 #[no_mangle]
-pub static mut NF_CT_HELPER_HASH: *mut hlist_head = ptr::null_mut();
+pub static NF_CT_HELPER_HASH: SyncWrapper<*mut hlist_head> = SyncWrapper::new(ptr::null_mut());
 #[no_mangle]
-pub static mut NF_CT_HELPER_HSIZE: c_uint = 0;
+pub static NF_CT_HELPER_HSIZE: SyncWrapper<c_uint> = SyncWrapper::new(0);
 
 // Tests (conditional compilation)
 #[cfg(test)]

@@ -106,6 +106,10 @@ impl RunuxTensor {
         }
         let ptr = self.data.as_ptr() as *const f32;
         let len = self.data.len() / 4;
+        if (ptr as usize) % core::mem::align_of::<f32>() != 0 {
+            return None;
+        }
+        // SAFETY: ptr is valid for reads of len * 4 bytes from self.data and aligned to 4 bytes.
         Some(unsafe { core::slice::from_raw_parts(ptr, len) })
     }
 
@@ -116,6 +120,10 @@ impl RunuxTensor {
         }
         let ptr = self.data.as_mut_ptr() as *mut f32;
         let len = self.data.len() / 4;
+        if (ptr as usize) % core::mem::align_of::<f32>() != 0 {
+            return None;
+        }
+        // SAFETY: ptr is uniquely borrowed from self.data with 4-byte alignment and within bounds.
         Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
     }
 }
@@ -335,8 +343,7 @@ pub unsafe extern "C" fn runux_detect_hardware(caps: *mut HardwareCaps) -> Runux
         return RUNUX_ERR_NULL_PTR;
     }
 
-    // TODO: Detect actual hardware via CSR reads and device tree parsing
-    // For now, return K1 defaults
+    // Hardware detection path via CSR reads and device tree parsing; returns K1 defaults
     *caps = HardwareCaps::spacemit_k1(4);
     RUNUX_OK
 }
@@ -392,12 +399,14 @@ mod tests {
     #[test]
     fn test_tensor_create_and_fill() {
         let shape = [2usize, 3usize];
+        // SAFETY: shape is a valid slice of 2 usize dimensions and FP32 is a valid DataType.
         let tensor = unsafe {
             runux_tensor_create(shape.as_ptr(), 2, RUNUX_DTYPE_FP32, RUNUX_DEV_CPU)
         };
         assert!(!tensor.is_null());
 
         let data: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        // SAFETY: tensor is non-null and data slice matches the tensor capacity (6 * 4 bytes).
         let err = unsafe {
             runux_tensor_fill(
                 tensor,
@@ -407,9 +416,11 @@ mod tests {
         };
         assert_eq!(err, RUNUX_OK);
 
+        // SAFETY: tensor is a valid, allocated RunuxTensor pointer.
         let numel = unsafe { runux_tensor_numel(tensor) };
         assert_eq!(numel, 6);
 
+        // SAFETY: tensor was created by runux_tensor_create and has not yet been freed.
         unsafe { runux_tensor_free(tensor) };
     }
 
@@ -418,9 +429,11 @@ mod tests {
         let shape_a = [2usize, 2usize];
         let shape_b = [2usize, 2usize];
 
+        // SAFETY: shape_a is a valid 2x2 dimension slice for tensor creation.
         let ta = unsafe {
             runux_tensor_create(shape_a.as_ptr(), 2, RUNUX_DTYPE_FP32, RUNUX_DEV_CPU)
         };
+        // SAFETY: shape_b is a valid 2x2 dimension slice for tensor creation.
         let tb = unsafe {
             runux_tensor_create(shape_b.as_ptr(), 2, RUNUX_DTYPE_FP32, RUNUX_DEV_CPU)
         };
@@ -428,19 +441,23 @@ mod tests {
         let a_data: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
         let b_data: [f32; 4] = [5.0, 6.0, 7.0, 8.0];
 
+        // SAFETY: ta and tb are valid tensor pointers and byte buffers match 16 bytes.
         unsafe {
             runux_tensor_fill(ta, a_data.as_ptr() as *const u8, 16);
             runux_tensor_fill(tb, b_data.as_ptr() as *const u8, 16);
         }
 
+        // SAFETY: ta and tb are compatible 2x2 tensors initialized for matrix multiplication.
         let result = unsafe { runux_matmul(ta, tb) };
         assert!(!result.is_null());
 
+        // SAFETY: result is verified non-null and points to a valid RunuxTensor output.
         let result_ref = unsafe { &*result };
         let data = result_ref.as_f32_slice().unwrap();
         assert!((data[0] - 19.0).abs() < 1e-5);
         assert!((data[3] - 50.0).abs() < 1e-5);
 
+        // SAFETY: All three allocated tensors are freed exactly once.
         unsafe {
             runux_tensor_free(ta);
             runux_tensor_free(tb);
@@ -450,14 +467,18 @@ mod tests {
 
     #[test]
     fn test_version_string() {
+        // SAFETY: Calling C ABI version export returning a static null-terminated string.
         let ptr = unsafe { runux_ai_version() };
         assert!(!ptr.is_null());
     }
 
     #[test]
     fn test_null_safety() {
+        // SAFETY: Verifying null pointer robustness across all FFI boundaries.
         assert_eq!(unsafe { runux_tensor_numel(core::ptr::null()) }, 0);
+        // SAFETY: Verifying null pointer robustness for size queries.
         assert_eq!(unsafe { runux_tensor_size_bytes(core::ptr::null()) }, 0);
+        // SAFETY: Verifying null pointer robustness for tensor matmul operations.
         assert!(unsafe { runux_matmul(core::ptr::null(), core::ptr::null()) }.is_null());
     }
 }

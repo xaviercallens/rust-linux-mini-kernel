@@ -121,17 +121,33 @@ unsafe fn nf_ct_helper_init(
     // Stub implementation
 }
 
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        // For FFI globals, the kernel handles external synchronization.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 // Module parameters
-static mut PORTS: [u16; 8] = [0; 8];
-static mut PORTS_C: c_int = 0;
+static PORTS: SyncWrapper<[u16; 8]> = SyncWrapper::new([0; 8]);
+static PORTS_C: SyncWrapper<c_int> = SyncWrapper::new(0);
 
 // Spinlock and buffer
-static mut NF_SANE_LOCK: *mut c_void = ptr::null_mut();
-static mut SANE_STORAGE: [u8; 65536] = [0; 65536];
-static mut SANE_BUFFER: *mut c_void = ptr::null_mut();
+static NF_SANE_LOCK: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+static SANE_STORAGE: SyncWrapper<[u8; 65536]> = SyncWrapper::new([0; 65536]);
+static SANE_BUFFER: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 // Helper array
-static mut SANE: [nf_conntrack_helper; 16] = unsafe { [mem::zeroed(); 16] };
+static SANE: SyncWrapper<[nf_conntrack_helper; 16]> = SyncWrapper::new(unsafe { [mem::zeroed(); 16] });
 
 // Helper function
 #[unsafe(no_mangle)]
@@ -172,25 +188,25 @@ pub unsafe extern "C" fn help(
     let datalen: c_int = skb_len - dataoff;
 
     // Acquire spinlock
-    spin_lock_bh(NF_SANE_LOCK);
+    spin_lock_bh(*NF_SANE_LOCK.get_mut());
 
     // Get data pointer
-    let sb_ptr: *mut c_void = skb_header_pointer(skb, dataoff, datalen, SANE_BUFFER);
+    let sb_ptr: *mut c_void = skb_header_pointer(skb, dataoff, datalen, *SANE_BUFFER.get_mut());
     if sb_ptr.is_null() {
-        spin_unlock_bh(NF_SANE_LOCK);
+        spin_unlock_bh(*NF_SANE_LOCK.get_mut());
         return NF_ACCEPT;
     }
 
     if dir == IP_CT_DIR_ORIGINAL {
         if datalen != mem::size_of::<sane_request>() as c_int {
-            spin_unlock_bh(NF_SANE_LOCK);
+            spin_unlock_bh(*NF_SANE_LOCK.get_mut());
             return NF_ACCEPT;
         }
 
         let req = sb_ptr as *mut sane_request;
         if (*req).rpc_code != SANE_NET_START {
             (*ct_sane_info).state = 0; // SANE_STATE_NORMAL
-            spin_unlock_bh(NF_SANE_LOCK);
+            spin_unlock_bh(*NF_SANE_LOCK.get_mut());
             return NF_ACCEPT;
         }
 
@@ -199,32 +215,32 @@ pub unsafe extern "C" fn help(
 
     // Is it a reply to an uninteresting command?
     if (*ct_sane_info).state != 1 {
-        spin_unlock_bh(NF_SANE_LOCK);
+        spin_unlock_bh(*NF_SANE_LOCK.get_mut());
         return NF_ACCEPT;
     }
 
     (*ct_sane_info).state = 0; // SANE_STATE_NORMAL
 
     if datalen < mem::size_of::<sane_reply_net_start>() as c_int {
-        spin_unlock_bh(NF_SANE_LOCK);
+        spin_unlock_bh(*NF_SANE_LOCK.get_mut());
         return NF_ACCEPT;
     }
 
     let reply = sb_ptr as *mut sane_reply_net_start;
     if (*reply).status != SANE_STATUS_SUCCESS {
-        spin_unlock_bh(NF_SANE_LOCK);
+        spin_unlock_bh(*NF_SANE_LOCK.get_mut());
         return NF_ACCEPT;
     }
 
     if (*reply).zero != 0 {
-        spin_unlock_bh(NF_SANE_LOCK);
+        spin_unlock_bh(*NF_SANE_LOCK.get_mut());
         return NF_ACCEPT;
     }
 
     let exp = nf_ct_expect_alloc(ct);
     if exp.is_null() {
         nf_ct_helper_log(skb, ct, c"cannot alloc expectation".as_ptr());
-        spin_unlock_bh(NF_SANE_LOCK);
+        spin_unlock_bh(*NF_SANE_LOCK.get_mut());
         return NF_DROP;
     }
 
@@ -251,7 +267,7 @@ pub unsafe extern "C" fn help(
 
     nf_ct_expect_put(exp);
 
-    spin_unlock_bh(NF_SANE_LOCK);
+    spin_unlock_bh(*NF_SANE_LOCK.get_mut());
     ret
 }
 
@@ -262,21 +278,21 @@ pub unsafe extern "C" fn help(
 pub unsafe extern "C" fn nf_conntrack_sane_init() -> c_int {
     let _i: c_int = 0;
 
-    SANE_BUFFER = ptr::addr_of_mut!(SANE_STORAGE).cast();
+    *SANE_BUFFER.get_mut() = SANE_STORAGE.get_mut().as_mut_ptr().cast();
 
-    if PORTS_C == 0 {
-        PORTS[0] = SANE_PORT;
-        PORTS_C = 1;
+    if *PORTS_C.get_mut() == 0 {
+        (*PORTS.get_mut())[0] = SANE_PORT;
+        *PORTS_C.get_mut() = 1;
     }
 
-    for i in 0..PORTS_C {
+    for i in 0..*PORTS_C.get_mut() {
         nf_ct_helper_init(
-            &mut SANE[(2 * i) as usize],
+            &mut (*SANE.get_mut())[(2 * i) as usize],
             2, // AF_INET
             IPPROTO_TCP,
             "sane" as *const str as *const c_char,
             SANE_PORT,
-            PORTS[i as usize],
+            (*PORTS.get_mut())[i as usize],
             5 * 60,
             &SANE_EXP_POLICY,
             0,
@@ -285,12 +301,12 @@ pub unsafe extern "C" fn nf_conntrack_sane_init() -> c_int {
             ptr::null_mut(),
         );
         nf_ct_helper_init(
-            &mut SANE[(2 * i + 1) as usize],
+            &mut (*SANE.get_mut())[(2 * i + 1) as usize],
             10, // AF_INET6
             IPPROTO_TCP,
             "sane" as *const str as *const c_char,
             SANE_PORT,
-            PORTS[i as usize],
+            (*PORTS.get_mut())[i as usize],
             5 * 60,
             &SANE_EXP_POLICY,
             0,
@@ -300,9 +316,9 @@ pub unsafe extern "C" fn nf_conntrack_sane_init() -> c_int {
         );
     }
 
-    let ret = nf_conntrack_helpers_register(ptr::addr_of!(SANE) as *const nf_conntrack_helper, PORTS_C * 2);
+    let ret = nf_conntrack_helpers_register(SANE.get_mut().as_mut_ptr() as *const nf_conntrack_helper, (*PORTS_C.get_mut()) * 2);
     if ret < 0 {
-        SANE_BUFFER = ptr::null_mut();
+        *SANE_BUFFER.get_mut() = ptr::null_mut();
         return ret;
     }
 
@@ -311,8 +327,8 @@ pub unsafe extern "C" fn nf_conntrack_sane_init() -> c_int {
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_conntrack_sane_fini() {
-    nf_conntrack_helpers_unregister(ptr::addr_of!(SANE) as *const nf_conntrack_helper, PORTS_C * 2);
-    SANE_BUFFER = ptr::null_mut();
+    nf_conntrack_helpers_unregister(SANE.get_mut().as_mut_ptr() as *const nf_conntrack_helper, (*PORTS_C.get_mut()) * 2);
+    *SANE_BUFFER.get_mut() = ptr::null_mut();
 }
 
 // Expectation policy

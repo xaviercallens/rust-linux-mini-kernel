@@ -360,7 +360,7 @@ mod tests {
     fn test_hash() {
         let a = in6_addr { in6_u: in6_addr_union { u6_addr8: [0; 16] } };
         let b = in6_addr { in6_u: in6_addr_union { u6_addr8: [1; 16] } };
-        let hash = HASH(&a as *const _, &b as *const _);
+        let hash = unsafe { HASH(&a as *const _, &b as *const _);b as *const _) };
         assert!(hash < IP6_VTI_HASH_SIZE as u32);
     }
 }

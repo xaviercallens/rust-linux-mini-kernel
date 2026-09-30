@@ -70,7 +70,11 @@ impl KmemCache {
 
 // Global state
 static SLAB_INITIALIZED: AtomicUsize = AtomicUsize::new(0);
-static mut KMALLOC_CACHES: [KmemCache; NUM_CACHES] = [
+struct KmallocCachesWrapper(core::cell::UnsafeCell<[KmemCache; NUM_CACHES]>);
+// SAFETY: Access to KMALLOC_CACHES is synchronized by the slab allocator.
+unsafe impl Sync for KmallocCachesWrapper {}
+
+static KMALLOC_CACHES: KmallocCachesWrapper = KmallocCachesWrapper(core::cell::UnsafeCell::new([
     KmemCache::new(32),
     KmemCache::new(64),
     KmemCache::new(128),
@@ -79,7 +83,21 @@ static mut KMALLOC_CACHES: [KmemCache; NUM_CACHES] = [
     KmemCache::new(1024),
     KmemCache::new(2048),
     KmemCache::new(4096),
-];
+]));
+
+impl KmallocCachesWrapper {
+    #[inline(always)]
+    unsafe fn get_mut(&self) -> &mut [KmemCache; NUM_CACHES] {
+        // SAFETY: Single-threaded kernel allocator guarantees serialized cache access.
+        unsafe { &mut *self.0.get() }
+    }
+
+    #[inline(always)]
+    unsafe fn get_ref(&self) -> &[KmemCache; NUM_CACHES] {
+        // SAFETY: Caller ensures valid access to cache array.
+        unsafe { &*self.0.get() }
+    }
+}
 
 #[cfg(not(test))]
 #[panic_handler]
@@ -99,7 +117,7 @@ pub unsafe extern "C" fn slab_init() -> c_int {
 
     // Initialize each cache
     for (i, _) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
-        let cache = &mut KMALLOC_CACHES[i];
+        let cache = &mut KMALLOC_CACHES.get_mut()[i];
         cache.object_size = CACHE_SIZES[i];
 
         // Determine slab order based on object size
@@ -191,7 +209,7 @@ pub unsafe extern "C" fn kmalloc(size: c_ulong) -> *mut c_void {
         }
     }
 
-    let cache = &mut KMALLOC_CACHES[cache_idx] as *mut KmemCache;
+    let cache = &mut KMALLOC_CACHES.get_mut()[cache_idx] as *mut KmemCache;
 
     // Try to allocate from existing slabs
     let mut slab = (*cache).slab_list;
@@ -249,7 +267,7 @@ pub unsafe extern "C" fn kfree(ptr: *mut c_void) {
 
     // Find which cache this object belongs to
     for (i, _) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
-        let cache = &mut KMALLOC_CACHES[i] as *mut KmemCache;
+        let cache = &mut KMALLOC_CACHES.get_mut()[i] as *mut KmemCache;
         let mut slab = (*cache).slab_list;
 
         while !slab.is_null() {
@@ -264,7 +282,7 @@ pub unsafe extern "C" fn kfree(ptr: *mut c_void) {
                 (*obj).next = (*slab).free_list;
                 (*slab).free_list = obj;
                 (*slab).num_free += 1;
-                (*cache).allocated_objects -= 1;
+                if (*cache).allocated_objects > 0 { (*cache).allocated_objects -= 1; }
                 return;
             }
 
@@ -295,7 +313,7 @@ pub unsafe extern "C" fn kmem_cache_stat(cache_idx: c_int) -> c_int {
         return -1;
     }
 
-    let cache = &KMALLOC_CACHES[cache_idx as usize];
+    let cache = &KMALLOC_CACHES.get_ref()[cache_idx as usize];
     cache.allocated_objects as c_int
 }
 
@@ -310,7 +328,7 @@ pub unsafe extern "C" fn slab_exit() {
 
     // Free all slabs
     for (i, _) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
-        let cache = &mut KMALLOC_CACHES[i];
+        let cache = &mut KMALLOC_CACHES.get_mut()[i];
         let mut slab = cache.slab_list;
 
         while !slab.is_null() {
@@ -337,6 +355,7 @@ mod tests {
 
     #[test]
     fn test_slab_init() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             let result = slab_init();
             assert_eq!(result, 0);
@@ -354,16 +373,18 @@ mod tests {
 
     // === Mock page allocator for testing ===
 
-    static mut MOCK_PAGE_POOL: Vec<Vec<u8>> = Vec::new();
-    static mut MOCK_INIT: bool = false;
+    struct MockPoolWrapper(core::cell::UnsafeCell<Vec<Vec<u8>>>);
+    // SAFETY: Single-threaded test execution serializes mock page allocations.
+    unsafe impl Sync for MockPoolWrapper {}
+
+    static MOCK_PAGE_POOL: MockPoolWrapper = MockPoolWrapper(core::cell::UnsafeCell::new(Vec::new()));
+    static MOCK_INIT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
     #[no_mangle]
-/// # Safety
-/// Caller must ensure safety preconditions.
+    /// # Safety
+    /// Caller must ensure safety preconditions.
     pub unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
-        if !MOCK_INIT {
-            MOCK_INIT = true;
-        }
+        MOCK_INIT.store(true, Ordering::Relaxed);
 
         if order < 0 || order >= 10 {
             return ptr::null_mut();
@@ -371,23 +392,25 @@ mod tests {
 
         let page_sz = 4096;
         let size = page_sz * (1 << order);
-        let mut buf = vec![0u8; size];
-        let ptr = buf.as_mut_ptr() as *mut c_void;
-        MOCK_PAGE_POOL.push(buf);
+        let buf = vec![0u8; size];
 
-        // Return pointer to last element
-        if let Some(last) = MOCK_PAGE_POOL.last_mut() {
-            last.as_mut_ptr() as *mut c_void
-        } else {
-            ptr::null_mut()
+        // SAFETY: Serialized test harness access to mock page pool.
+        unsafe {
+            let pool = &mut *MOCK_PAGE_POOL.0.get();
+            pool.push(buf);
+            if let Some(last) = pool.last_mut() {
+                last.as_mut_ptr() as *mut c_void
+            } else {
+                ptr::null_mut()
+            }
         }
     }
 
     #[no_mangle]
-/// # Safety
-/// Caller must ensure safety preconditions.
+    /// # Safety
+    /// Caller must ensure safety preconditions.
     pub unsafe extern "C" fn free_pages(_ptr: *mut c_void, _order: c_int) {
-        // Simplified: just accept the free
+        // Mock free handler: accept free call
     }
 
     #[no_mangle]
@@ -401,6 +424,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_all_sizes() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -418,6 +442,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_max_size() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let ptr = kmalloc(KMALLOC_MAX_SIZE as c_ulong);
@@ -428,6 +453,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_min_size() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let ptr = kmalloc(KMALLOC_MIN_SIZE as c_ulong);
@@ -438,6 +464,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_small_sizes() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -451,6 +478,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_kfree_cycle() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -464,6 +492,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_multiple_then_free() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let mut ptrs = Vec::new();
@@ -482,6 +511,7 @@ mod tests {
 
     #[test]
     fn test_kzalloc_zeros_memory() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -498,6 +528,7 @@ mod tests {
 
     #[test]
     fn test_kzalloc_all_sizes() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -520,6 +551,7 @@ mod tests {
 
     #[test]
     fn test_kfree_without_init() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_exit();
             let dummy = 0x1000 as *mut c_void;
@@ -530,6 +562,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_without_init() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_exit();
             let ptr = kmalloc(64);
@@ -539,6 +572,7 @@ mod tests {
 
     #[test]
     fn test_double_init() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let result = slab_init();
@@ -548,6 +582,7 @@ mod tests {
 
     #[test]
     fn test_init_exit_init() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             slab_exit();
@@ -561,6 +596,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_different_sizes_simultaneously() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -583,6 +619,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_stress_1000() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -596,6 +633,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_mixed_sizes_stress() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -610,6 +648,7 @@ mod tests {
 
     #[test]
     fn test_kmem_cache_stat_valid() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -622,6 +661,7 @@ mod tests {
 
     #[test]
     fn test_kmem_cache_stat_invalid_negative() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let stat = kmem_cache_stat(-1);
@@ -631,6 +671,7 @@ mod tests {
 
     #[test]
     fn test_kmem_cache_stat_invalid_large() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let stat = kmem_cache_stat(100);
@@ -648,6 +689,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_boundary_sizes() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -662,6 +704,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_boundary_sizes_above() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -676,6 +719,7 @@ mod tests {
 
     #[test]
     fn test_kzalloc_stress() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -695,6 +739,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_interleaved_alloc_free() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -713,6 +758,7 @@ mod tests {
 
     #[test]
     fn test_slab_exit_cleanup() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -732,6 +778,7 @@ mod tests {
 
     #[test]
     fn test_multiple_exit_calls() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             slab_exit();
@@ -742,6 +789,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_size_1() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let ptr = kmalloc(1);
@@ -752,6 +800,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_exact_cache_sizes() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -765,6 +814,7 @@ mod tests {
 
     #[test]
     fn test_kzalloc_very_small() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
             let ptr = kzalloc(1) as *mut u8;
@@ -776,6 +826,7 @@ mod tests {
 
     #[test]
     fn test_kmem_cache_stat_all() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -788,6 +839,7 @@ mod tests {
 
     #[test]
     fn test_cache_growth_trigger() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -808,6 +860,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_after_many_frees() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -826,6 +879,7 @@ mod tests {
 
     #[test]
     fn test_slab_init_idempotent() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             for _ in 0..10 {
                 slab_init();
@@ -841,6 +895,7 @@ mod tests {
 
     #[test]
     fn test_kmem_cache_grow_null_cache() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             // This tests line 123 - kmem_cache_grow with null cache
             // Note: This is internal function, but we can't call it directly in safe way
@@ -866,6 +921,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_triggers_cache_growth() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -892,6 +948,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_cache_growth_all_sizes() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -918,6 +975,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_exhaustive_large_objects() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -941,6 +999,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_retry_after_growth() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -967,6 +1026,7 @@ mod tests {
 
     #[test]
     fn test_slab_init_sets_order_correctly() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             // Reinitialize to ensure we're testing fresh state
             slab_exit();
@@ -1007,6 +1067,7 @@ mod tests {
 
     #[test]
     fn test_kfree_from_different_caches() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -1031,6 +1092,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_all_cache_boundaries() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -1056,6 +1118,7 @@ mod tests {
 
     #[test]
     fn test_slab_stress_mixed_operations() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             slab_init();
 
@@ -1103,6 +1166,7 @@ mod tests {
 
     #[test]
     fn test_kmalloc_with_mock_page_alloc_failure() {
+        // SAFETY: Test invocation of slab allocator functions in test harness.
         unsafe {
             // Note: With our mock allocator, this is hard to trigger
             // But we test the edge case where many allocations occur
