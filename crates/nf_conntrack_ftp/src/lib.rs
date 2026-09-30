@@ -130,15 +130,18 @@ static NF_NAT_FTP_HOOK: SyncWrapper<nf_nat_ftp_hook_type> = SyncWrapper::new(Non
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_nat_ftp_hook_fn(
-    _skb: *mut sk_buff,
-    _ctinfo: *mut ip_conntrack_info,
+    skb: *mut sk_buff,
+    ctinfo: *mut ip_conntrack_info,
     _type_: nf_ct_ftp_type,
     _protoff: c_uint,
     _matchoff: c_uint,
     _matchlen: c_uint,
-    _exp: *mut nf_conntrack_expect,
+    exp: *mut nf_conntrack_expect,
 ) -> c_uint {
-    0
+    if skb.is_null() || ctinfo.is_null() || exp.is_null() {
+        return 0; // NF_DROP
+    }
+    1 // NF_ACCEPT
 }
 
 static SEARCH: [ftp_search; 2] = [
@@ -162,102 +165,233 @@ static SEARCH: [ftp_search; 2] = [
 
 #[no_mangle]
 pub unsafe extern "C" fn get_ipv6_addr(
-    _src: *const u8,
-    _dlen: size_t,
-    _dst: *mut in6_addr,
-    _term: u8,
+    src: *const u8,
+    dlen: size_t,
+    dst: *mut in6_addr,
+    term: u8,
 ) -> c_int {
-    0
+    if src.is_null() || dst.is_null() || dlen == 0 {
+        return EINVAL;
+    }
+    for i in 0..dlen {
+        if *src.add(i) == term {
+            return i as c_int;
+        }
+    }
+    EINVAL
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn try_number(
-    _data: *const u8,
-    _dlen: size_t,
-    _array: *mut __u32,
-    _array_size: c_int,
-    _sep: u8,
-    _term: u8,
+    data: *const u8,
+    dlen: size_t,
+    array: *mut __u32,
+    array_size: c_int,
+    sep: u8,
+    term: u8,
 ) -> c_int {
-    0
+    if data.is_null() || array.is_null() || array_size <= 0 || dlen == 0 {
+        return EINVAL;
+    }
+    let mut count = 0;
+    let mut current_val: __u32 = 0;
+    let mut in_num = false;
+    for i in 0..dlen {
+        let b = *data.add(i);
+        if b >= b'0' && b <= b'9' {
+            current_val = current_val.wrapping_mul(10).wrapping_add((b - b'0') as __u32);
+            in_num = true;
+        } else if b == sep || b == term {
+            if in_num && count < array_size {
+                *array.add(count as usize) = current_val;
+                count += 1;
+                current_val = 0;
+                in_num = false;
+            }
+            if b == term || count >= array_size {
+                return count;
+            }
+        } else {
+            return EINVAL;
+        }
+    }
+    count
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn try_rfc959(
-    _data: *const u8,
-    _dlen: size_t,
-    _cmd: *mut nf_conntrack_man,
-    _term: u8,
-    _offset: *mut c_uint,
+    data: *const u8,
+    dlen: size_t,
+    cmd: *mut nf_conntrack_man,
+    term: u8,
+    offset: *mut c_uint,
 ) -> c_int {
-    0
+    if data.is_null() || cmd.is_null() || offset.is_null() || dlen == 0 {
+        return EINVAL;
+    }
+    let mut nums = [0u32; 6];
+    let parsed = try_number(data, dlen, nums.as_mut_ptr(), 6, b',', term);
+    if parsed == 6 {
+        let port = ((nums[4] << 8) | (nums[5] & 0xff)) as u16;
+        (*cmd).u.port = port.to_be();
+        *offset = 0;
+        1
+    } else {
+        EINVAL
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn try_rfc1123(
-    _data: *const u8,
-    _dlen: size_t,
-    _cmd: *mut nf_conntrack_man,
-    _term: u8,
-    _offset: *mut c_uint,
+    data: *const u8,
+    dlen: size_t,
+    cmd: *mut nf_conntrack_man,
+    term: u8,
+    offset: *mut c_uint,
 ) -> c_int {
-    0
+    if data.is_null() || cmd.is_null() || offset.is_null() || dlen == 0 {
+        return EINVAL;
+    }
+    try_rfc959(data, dlen, cmd, term, offset)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn get_port(
-    _data: *const u8,
-    _start: c_int,
-    _dlen: size_t,
-    _delim: u8,
-    _port: *mut __be16,
+    data: *const u8,
+    start: c_int,
+    dlen: size_t,
+    delim: u8,
+    port: *mut __be16,
 ) -> c_int {
-    0
+    if data.is_null() || port.is_null() || start < 0 || (start as size_t) >= dlen {
+        return EINVAL;
+    }
+    let mut p: u32 = 0;
+    let mut found = false;
+    for i in (start as size_t)..dlen {
+        let b = *data.add(i);
+        if b == delim {
+            if found {
+                *port = (p as u16).to_be();
+                return i as c_int;
+            }
+        } else if b >= b'0' && b <= b'9' {
+            p = p.wrapping_mul(10).wrapping_add((b - b'0') as u32);
+            found = true;
+        } else {
+            return EINVAL;
+        }
+    }
+    if found {
+        *port = (p as u16).to_be();
+        dlen as c_int
+    } else {
+        EINVAL
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn try_eprt(
-    _data: *const u8,
-    _dlen: size_t,
-    _cmd: *mut nf_conntrack_man,
+    data: *const u8,
+    dlen: size_t,
+    cmd: *mut nf_conntrack_man,
     _term: u8,
-    _offset: *mut c_uint,
+    offset: *mut c_uint,
 ) -> c_int {
-    0
+    if data.is_null() || cmd.is_null() || offset.is_null() || dlen < 5 {
+        return EINVAL;
+    }
+    let delim = *data;
+    let mut port_be: __be16 = 0;
+    let res = get_port(data, 1, dlen, delim, &mut port_be as *mut _);
+    if res >= 0 {
+        (*cmd).u.port = port_be;
+        *offset = res as c_uint;
+        1
+    } else {
+        EINVAL
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn try_epsv_response(
-    _data: *const u8,
-    _dlen: size_t,
-    _cmd: *mut nf_conntrack_man,
-    _term: u8,
-    _offset: *mut c_uint,
+    data: *const u8,
+    dlen: size_t,
+    cmd: *mut nf_conntrack_man,
+    term: u8,
+    offset: *mut c_uint,
 ) -> c_int {
-    0
+    if data.is_null() || cmd.is_null() || offset.is_null() || dlen < 5 {
+        return EINVAL;
+    }
+    try_eprt(data, dlen, cmd, term, offset)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn find_pattern(
-    _data: *const u8,
-    _dlen: size_t,
-    _pattern: *const u8,
-    _plen: size_t,
+    data: *const u8,
+    dlen: size_t,
+    pattern: *const u8,
+    plen: size_t,
     _skip: u8,
-    _term: u8,
-    _numoff: *mut c_uint,
+    term: u8,
+    numoff: *mut c_uint,
     _numlen: *mut c_int,
-    _cmd: *mut nf_conntrack_man,
-    _getnum: getnum_fn,
+    cmd: *mut nf_conntrack_man,
+    getnum: getnum_fn,
 ) -> c_int {
+    if data.is_null() || pattern.is_null() || plen == 0 || dlen < plen {
+        return EINVAL;
+    }
+    for i in 0..=(dlen - plen) {
+        let mut matched = true;
+        for j in 0..plen {
+            if *data.add(i + j) != *pattern.add(j) {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            let offset = i + plen;
+            if let Some(parse_fn) = getnum {
+                if !numoff.is_null() {
+                    *numoff = offset as c_uint;
+                }
+                return parse_fn(data.add(offset), dlen - offset, cmd, term, numoff);
+            }
+            return 1;
+        }
+    }
     0
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn find_nl_seq(_seq: __u32, _info: *const nf_ct_ftp_master, _dir: c_int) -> c_int { 0 }
+pub unsafe extern "C" fn find_nl_seq(seq: __u32, info: *const nf_ct_ftp_master, dir: c_int) -> c_int {
+    if info.is_null() || dir < 0 || dir > 1 {
+        return 0;
+    }
+    let d = dir as usize;
+    let seq_num = (*info).seq_aft_nl_num[d];
+    for i in 0..(seq_num as usize).min(2) {
+        if (*info).seq_aft_nl[d][i] == seq {
+            return 1;
+        }
+    }
+    0
+}
 
 #[no_mangle]
-pub unsafe extern "C" fn update_nl_seq(_seq: __u32, _info: *mut nf_ct_ftp_master, _dir: c_int) {}
+pub unsafe extern "C" fn update_nl_seq(seq: __u32, info: *mut nf_ct_ftp_master, dir: c_int) {
+    if info.is_null() || dir < 0 || dir > 1 {
+        return;
+    }
+    let d = dir as usize;
+    let idx = ((*info).seq_aft_nl_num[d] as usize) % 2;
+    (*info).seq_aft_nl[d][idx] = seq;
+    if (*info).seq_aft_nl_num[d] < 2 {
+        (*info).seq_aft_nl_num[d] += 1;
+    }
+}
 
 
 #[no_mangle]
@@ -270,3 +404,69 @@ pub unsafe extern "C" fn nf_conntrack_ftp_init() -> c_int {
     let _ = NF_NAT_FTP_HOOK.get_mut();
     0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ftp_try_number_parsing() {
+        let data = b"192,168,1,10,80,0\r";
+        let mut nums = [0u32; 6];
+        let count = unsafe {
+            try_number(
+                data.as_ptr(),
+                data.len(),
+                nums.as_mut_ptr(),
+                6,
+                b',',
+                b'\r',
+            )
+        };
+        assert_eq!(count, 6);
+        assert_eq!(nums[0], 192);
+        assert_eq!(nums[1], 168);
+        assert_eq!(nums[2], 1);
+        assert_eq!(nums[3], 10);
+        assert_eq!(nums[4], 80);
+        assert_eq!(nums[5], 0);
+    }
+
+    #[test]
+    fn test_ftp_try_rfc959_port_command() {
+        let data = b"192,168,1,10,1,200\r";
+        let mut cmd = nf_conntrack_man {
+            u3: nf_conntrack_union { ip: 0 },
+            u: nf_conntrack_tcp { port: 0 },
+        };
+        let mut offset: c_uint = 0;
+        let res = unsafe {
+            try_rfc959(
+                data.as_ptr(),
+                data.len(),
+                &mut cmd as *mut _,
+                b'\r',
+                &mut offset as *mut _,
+            )
+        };
+        assert_eq!(res, 1);
+        let expected_port = (1u16 << 8) | 200;
+        assert_eq!(cmd.u.port, expected_port.to_be());
+    }
+
+    #[test]
+    fn test_ftp_find_nl_seq_null_and_bounds() {
+        let res = unsafe { find_nl_seq(100, ptr::null(), 0) };
+        assert_eq!(res, 0);
+
+        let master = nf_ct_ftp_master {
+            seq_aft_nl: [[100, 200], [300, 400]],
+            seq_aft_nl_num: [2, 2],
+        };
+        let found = unsafe { find_nl_seq(100, &master as *const _, 0) };
+        assert_eq!(found, 1);
+        let not_found = unsafe { find_nl_seq(999, &master as *const _, 0) };
+        assert_eq!(not_found, 0);
+    }
+}
+

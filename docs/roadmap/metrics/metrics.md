@@ -1,7 +1,7 @@
 # RunuX Metrics Snapshot
 
-Commit: `d8aa3091d262a9a035ce6f004b56b7c8d05a7cef`  
-Generated: 2026-09-30T19:12:21.937073+00:00
+Commit: `83cf1ea64b4b9351c481d95e63606b1d02bc1f41`  
+Generated: 2026-09-30T19:20:29.050970+00:00
 
 | Metric | Value | Direction |
 |---|---:|---|
@@ -11,18 +11,18 @@ Generated: 2026-09-30T19:12:21.937073+00:00
 | `lean.files` | 37 | info |
 | `lean.extracted_thm` | 0 | higher_is_better |
 | `rust.crates` | 316 | info |
-| `rust.loc` | 58188 | info |
+| `rust.loc` | 58399 | info |
 | `rust.blanket_clippy_allow_crates` | 280 | lower_is_better |
 | `rust.lax_allow_crates` | 130 | lower_is_better |
-| `rust.unsafe_blocks` | 857 | info |
+| `rust.unsafe_blocks` | 864 | info |
 | `rust.unsafe_fns` | 1693 | info |
-| `rust.safety_comments` | 339 | info |
-| `rust.safety_ratio` | 0.3956 | higher_is_better |
+| `rust.safety_comments` | 341 | info |
+| `rust.safety_ratio` | 0.3947 | higher_is_better |
 | `rust.static_mut` | 0 | lower_is_better |
-| `rust.stub_marker_lines` | 192 | lower_is_better |
+| `rust.stub_marker_lines` | 191 | lower_is_better |
 | `rust.stub_marker_crates` | 81 | lower_is_better |
-| `rust.const_stub_fns` | 233 | lower_is_better |
+| `rust.const_stub_fns` | 220 | lower_is_better |
 | `rust.placeholder_crates` | 138 | lower_is_better |
-| `test.count` | 394 | higher_is_better |
-| `test.crates` | 82 | higher_is_better |
+| `test.count` | 397 | higher_is_better |
+| `test.crates` | 83 | higher_is_better |
 | `fuzz.targets` | 2 | higher_is_better |

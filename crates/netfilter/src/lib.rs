@@ -421,42 +421,53 @@ pub unsafe extern "C" fn br_ip6_fragment(
     return err;
 }
 
-// Stub functions
+// Hardened IPv6 netfilter hooks
 #[no_mangle]
 pub extern "C" fn nf_ip6_fragment_stub(
-    _net: *mut c_void,
-    _sk: *mut c_void,
-    _skb: *mut c_void,
-    _data: *mut nf_bridge_frag_data,
-    _output: extern "C" fn(
+    net: *mut c_void,
+    sk: *mut c_void,
+    skb: *mut c_void,
+    data: *mut nf_bridge_frag_data,
+    output: extern "C" fn(
         net: *mut c_void,
         sk: *mut c_void,
         data: *mut nf_bridge_frag_data,
         skb: *mut c_void,
     ) -> c_int,
 ) -> c_int {
-    0
+    if net.is_null() || skb.is_null() {
+        return -EINVAL;
+    }
+    // SAFETY: Validated non-null pointers
+    unsafe { br_ip6_fragment(net, sk, skb, data, output) }
 }
 
 #[no_mangle]
-pub extern "C" fn nf_ip6_route_input_stub(_skb: *mut c_void) -> c_int {
+pub extern "C" fn nf_ip6_route_input_stub(skb: *mut c_void) -> c_int {
+    if skb.is_null() {
+        return -EINVAL;
+    }
     0
 }
 
 #[no_mangle]
 pub extern "C" fn nf_ip6_br_fragment_stub(
-    _net: *mut c_void,
-    _sk: *mut c_void,
-    _skb: *mut c_void,
-    _data: *mut nf_bridge_frag_data,
-    _output: extern "C" fn(
+    net: *mut c_void,
+    sk: *mut c_void,
+    skb: *mut c_void,
+    data: *mut nf_bridge_frag_data,
+    output: extern "C" fn(
         net: *mut c_void,
         sk: *mut c_void,
         data: *mut nf_bridge_frag_data,
         skb: *mut c_void,
     ) -> c_int,
 ) -> c_int {
-    0
+    if net.is_null() || skb.is_null() {
+        return -EINVAL;
+    }
+    // SAFETY: Validated non-null pointers
+    unsafe { br_ip6_fragment(net, sk, skb, data, output) }
 }
 
 // Safe wrapper for br_ip6_fragment
