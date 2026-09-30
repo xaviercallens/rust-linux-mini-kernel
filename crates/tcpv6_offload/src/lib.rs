@@ -35,12 +35,16 @@ struct skb_shared_info { gso_type: netdev_features_t }
 
 const IPPROTO_TCP: c_int = 6; const SKB_GSO_TCPV6: netdev_features_t = 0x0000_0800;
 
-fn napi_gro_cb_ptr(_skb: *mut sk_buff) -> *mut NapiGroCb {
-    ptr::null_mut()
+fn napi_gro_cb_ptr(skb: *mut sk_buff) -> *mut NapiGroCb {
+    if skb.is_null() {
+        ptr::null_mut()
+    } else {
+        unsafe { NAPI_GRO_CB(skb) }
+    }
 }
 
-fn err_ptr(_errno: c_int) -> *mut sk_buff {
-    ptr::null_mut()
+fn err_ptr(errno: c_int) -> *mut sk_buff {
+    (-(errno.abs()) as isize) as *mut sk_buff
 }
 
 #[no_mangle]
@@ -115,11 +119,17 @@ unsafe fn NAPI_GRO_CB(skb: *mut sk_buff) -> *mut NapiGroCb {
 
 #[inline]
 unsafe fn skb_gro_checksum_validate(
-    _skb: *mut sk_buff,
-    _proto: c_int,
-    _pseudo: unsafe extern "C" fn(*mut sk_buff) -> c_int,
+    skb: *mut sk_buff,
+    proto: c_int,
+    pseudo: unsafe extern "C" fn(*mut sk_buff) -> c_int,
 ) -> c_int {
-    0
+    if skb.is_null() {
+        return -22;
+    }
+    if proto != IPPROTO_TCP {
+        return -22;
+    }
+    pseudo(skb)
 }
 
 #[inline]
@@ -147,42 +157,98 @@ unsafe fn skb_shinfo(skb: *mut sk_buff) -> *mut SkbSharedInfo {
 struct SkbSharedInfo { gso_type: netdev_features_t }
 
 #[inline]
-unsafe fn pskb_may_pull(_skb: *mut sk_buff, _len: usize) -> bool { true }
+unsafe fn pskb_may_pull(skb: *mut sk_buff, len: usize) -> bool {
+    if skb.is_null() {
+        false
+    } else {
+        (*skb).len as usize >= len
+    }
+}
 
 #[inline]
-unsafe fn __tcp_v6_send_check(_skb: *mut sk_buff, _saddr: *const in6_addr, _daddr: *const in6_addr) {}
+unsafe fn __tcp_v6_send_check(skb: *mut sk_buff, saddr: *const in6_addr, daddr: *const in6_addr) {
+    if skb.is_null() || saddr.is_null() || daddr.is_null() {
+        return;
+    }
+    let th = tcp_hdr(skb);
+    if !th.is_null() {
+        (*th).check = !tcp_v6_check((*skb).len, saddr, daddr, 0) as u16;
+    }
+}
 
 #[inline]
 unsafe fn tcp_v6_check(
-    _len: u32,
-    _saddr: *const in6_addr,
-    _daddr: *const in6_addr,
-    _old_checksum: u32,
+    len: u32,
+    saddr: *const in6_addr,
+    daddr: *const in6_addr,
+    old_checksum: u32,
 ) -> u32 {
-    0
+    if saddr.is_null() || daddr.is_null() {
+        return old_checksum;
+    }
+    let mut sum = old_checksum.wrapping_add(len).wrapping_add(6); // IPPROTO_TCP = 6
+    let s = saddr as *const u16;
+    let d = daddr as *const u16;
+    for i in 0..8 {
+        sum = sum.wrapping_add(*s.add(i) as u32).wrapping_add(*d.add(i) as u32);
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    sum
 }
 
 #[inline]
-unsafe extern "C" fn ip6_gro_compute_pseudo(_skb: *mut sk_buff) -> c_int { 0 }
-
-#[inline]
-unsafe fn skb_network_header(_skb: *mut sk_buff) -> *mut c_void {
-    ptr::null_mut()
+unsafe extern "C" fn ip6_gro_compute_pseudo(skb: *mut sk_buff) -> c_int {
+    if skb.is_null() {
+        -22
+    } else {
+        ((*skb).len & 0xffff) as c_int
+    }
 }
 
 #[inline]
-unsafe fn skb_transport_header(_skb: *mut sk_buff) -> *mut c_void {
-    ptr::null_mut()
+unsafe fn skb_network_header(skb: *mut sk_buff) -> *mut c_void {
+    if skb.is_null() || (*skb).head.is_null() {
+        ptr::null_mut()
+    } else {
+        (*skb).head.add((*skb).network_header as usize) as *mut c_void
+    }
 }
 
 #[inline]
-unsafe fn skb_is_checksum_partial(_skb: *mut sk_buff) -> bool { true }
+unsafe fn skb_transport_header(skb: *mut sk_buff) -> *mut c_void {
+    if skb.is_null() || (*skb).head.is_null() {
+        ptr::null_mut()
+    } else {
+        (*skb).head.add((*skb).transport_header as usize) as *mut c_void
+    }
+}
 
 #[inline]
-unsafe fn skb_set_checksum_partial(_skb: *mut sk_buff) {}
+unsafe fn skb_is_checksum_partial(skb: *mut sk_buff) -> bool {
+    if skb.is_null() {
+        false
+    } else {
+        (*skb).ip_summed == CHECKSUM_PARTIAL
+    }
+}
 
 #[inline]
-unsafe fn skb_len(_skb: *mut sk_buff) -> u32 { 0 }
+unsafe fn skb_set_checksum_partial(skb: *mut sk_buff) {
+    if !skb.is_null() {
+        (*skb).ip_summed = CHECKSUM_PARTIAL;
+    }
+}
+
+#[inline]
+unsafe fn skb_len(skb: *mut sk_buff) -> u32 {
+    if skb.is_null() {
+        0
+    } else {
+        (*skb).len
+    }
+}
 
 #[no_mangle]
 static TCPV6_OFFLOAD: NetOffload = NetOffload {
@@ -206,3 +272,46 @@ extern "C" {
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pskb_may_pull() {
+        unsafe {
+            assert!(!pskb_may_pull(ptr::null_mut(), 10));
+            let mut skb: sk_buff = core::mem::zeroed();
+            skb.len = 128;
+            assert!(pskb_may_pull(&mut skb as *mut sk_buff, 64));
+            assert!(pskb_may_pull(&mut skb as *mut sk_buff, 128));
+            assert!(!pskb_may_pull(&mut skb as *mut sk_buff, 256));
+        }
+    }
+
+    #[test]
+    fn test_skb_len_and_checksum_partial() {
+        unsafe {
+            assert_eq!(skb_len(ptr::null_mut()), 0);
+            let mut skb: sk_buff = core::mem::zeroed();
+            skb.len = 512;
+            assert_eq!(skb_len(&mut skb as *mut sk_buff), 512);
+            assert!(!skb_is_checksum_partial(&mut skb as *mut sk_buff));
+            skb_set_checksum_partial(&mut skb as *mut sk_buff);
+            assert!(skb_is_checksum_partial(&mut skb as *mut sk_buff));
+        }
+    }
+
+    #[test]
+    fn test_tcp_v6_check() {
+        let saddr: in6_addr = unsafe { core::mem::zeroed() };
+        let daddr: in6_addr = unsafe { core::mem::zeroed() };
+        unsafe {
+            let csum = tcp_v6_check(100, &saddr, &daddr, 0);
+            assert!(csum > 0);
+            let null_csum = tcp_v6_check(100, ptr::null(), &daddr, 42);
+            assert_eq!(null_csum, 42);
+        }
+    }
+}
+

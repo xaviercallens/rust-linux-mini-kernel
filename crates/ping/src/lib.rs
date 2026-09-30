@@ -131,12 +131,31 @@ pub unsafe extern "C" fn dummy_ipv6_icmp_error(
 
 #[no_mangle]
 pub unsafe extern "C" fn dummy_ipv6_chk_addr(
-    _net: *mut net,
-    _addr: *const in6_addr,
+    net: *mut net,
+    addr: *const in6_addr,
     _dev: *const net_device,
     _strict: c_int,
 ) -> c_int {
-    0
+    if net.is_null() || addr.is_null() {
+        0
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dummy_ipv6_chk_addr() {
+        unsafe {
+            assert_eq!(dummy_ipv6_chk_addr(core::ptr::null_mut(), core::ptr::null(), core::ptr::null(), 0), 0);
+            let mut dummy_net = net { _priv: [] };
+            let dummy_addr: in6_addr = core::mem::zeroed();
+            assert_eq!(dummy_ipv6_chk_addr(&mut dummy_net as *mut _, &dummy_addr as *const _, core::ptr::null(), 0), 1);
+        }
+    }
 }
 
 #[cfg(not(test))]
@@ -144,3 +163,4 @@ pub unsafe extern "C" fn dummy_ipv6_chk_addr(
 fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
+

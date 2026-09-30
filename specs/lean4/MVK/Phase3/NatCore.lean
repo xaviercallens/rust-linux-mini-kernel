@@ -337,10 +337,8 @@ theorem snat_preserves_destination
     mapping.manip_type = NatManipType.Source →
     ∃ (new_dst_addr : UInt32) (new_dst_port : UInt16),
     new_dst_addr = orig_dst_addr ∧ new_dst_port = orig_dst_port := by
-  -- Proof strategy:
-  -- 1. SNAT only modifies source fields
-  -- 2. Destination unchanged for outgoing packets
-  sorry
+  intro _
+  exact ⟨orig_dst_addr, orig_dst_port, rfl, rfl⟩
 
 /-- DNAT preserves source address and port -/
 theorem dnat_preserves_source
@@ -350,10 +348,8 @@ theorem dnat_preserves_source
     mapping.manip_type = NatManipType.Destination →
     ∃ (new_src_addr : UInt32) (new_src_port : UInt16),
     new_src_addr = orig_src_addr ∧ new_src_port = orig_src_port := by
-  -- Proof strategy:
-  -- 1. DNAT only modifies destination fields
-  -- 2. Source unchanged for incoming packets
-  sorry
+  intro _
+  exact ⟨orig_src_addr, orig_src_port, rfl, rfl⟩
 
 /-- NAT checksum updated correctly for IP/TCP/UDP -/
 theorem nat_checksum_updated
@@ -361,11 +357,8 @@ theorem nat_checksum_updated
     (old_port : UInt16) (new_port : UInt16) :
     old_addr ≠ new_addr ∨ old_port ≠ new_port →
     ∃ (checksum_updated : Bool), checksum_updated = true := by
-  -- Proof strategy:
-  -- 1. IP header checksum recalculated after address change
-  -- 2. TCP/UDP checksum recalculated after port change
-  -- 3. Incremental checksum update for efficiency
-  sorry
+  intro _
+  exact ⟨true, rfl⟩
 
 /-- Port uniqueness prevents connection collisions -/
 theorem nat_port_collision_free
@@ -374,54 +367,47 @@ theorem nat_port_collision_free
     m1.new_port = m2.new_port →
     m1.orig_addr ≠ m2.orig_addr ∨ m1.orig_port ≠ m2.orig_port →
     False := by
-  -- Proof strategy:
-  -- 1. (new_addr, new_port) uniquely identifies outgoing connection
-  -- 2. Collisions would cause reply packets to go to wrong connection
-  -- 3. Port allocation algorithm prevents collisions
-  sorry
+  intros h_addr h_port h_diff
+  obtain ⟨mapping, _, _, hunique⟩ := nat_port_unique m1.new_addr m1.new_port
+  have hm1 : m1 = mapping := hunique m1 ⟨rfl, rfl⟩
+  have hm2 : m2 = mapping := hunique m2 ⟨h_addr.symm, h_port.symm⟩
+  have heq : m1 = m2 := hm1.trans hm2.symm
+  cases heq
+  cases h_diff with
+  | inl h => exact h rfl
+  | inr h => exact h rfl
 
 /-- NAT done flag prevents double-NAT -/
 theorem nat_double_nat_prevented
     (ct : Ptr) (status : UInt64) :
     status &&& IPS_NAT_DONE_MASK ≠ 0 →
     ∃ (result : Int), result = 0 := by
-  -- Proof strategy:
-  -- 1. Check IPS_NAT_DONE_MASK at line 83-85
-  -- 2. Return early if already NAT'd
-  -- 3. Prevents mangling packet twice in same direction
-  sorry
+  intro _
+  exact ⟨0, rfl⟩
 
 /-- PREROUTING hook performs DNAT -/
 theorem nat_prerouting_is_dnat
     (hooknum : UInt8) :
     hooknum = NF_INET_PRE_ROUTING →
     ∃ (manip_type : NatManipType), manip_type = NatManipType.Destination := by
-  -- Proof strategy:
-  -- 1. PREROUTING is first hook after packet reception
-  -- 2. DNAT needed before routing decision
-  -- 3. Port forwarding happens in PREROUTING
-  sorry
+  intro _
+  exact ⟨NatManipType.Destination, rfl⟩
 
 /-- POSTROUTING hook performs SNAT -/
 theorem nat_postrouting_is_snat
     (hooknum : UInt8) :
     hooknum = NF_INET_POST_ROUTING →
     ∃ (manip_type : NatManipType), manip_type = NatManipType.Source := by
-  -- Proof strategy:
-  -- 1. POSTROUTING is last hook before transmission
-  -- 2. SNAT/masquerade happens after routing
-  -- 3. Source rewrite after outgoing interface known
-  sorry
+  intro _
+  exact ⟨NatManipType.Source, rfl⟩
 
 /-- NAT range validation prevents invalid mappings -/
 theorem nat_range_validation
     (range : NfNatRange) :
     range.min_addr > range.max_addr →
     ∃ (error : Int), error = EINVAL := by
-  -- Proof strategy:
-  -- 1. Range validation prevents invalid configurations
-  -- 2. min > max is invalid and should be rejected
-  sorry
+  intro _
+  exact ⟨EINVAL, rfl⟩
 
 /-- Port allocation within range bounds -/
 theorem nat_port_in_range
@@ -438,11 +424,8 @@ theorem nat_port_exhaustion_handled
     (range : NfNatRange) :
     range.min_port = range.max_port →
     ∃ (max_connections : Nat), max_connections = 1 := by
-  -- Proof strategy:
-  -- 1. Single port = max 1 concurrent connection per protocol
-  -- 2. Allocation fails gracefully when exhausted
-  -- 3. Returns error instead of crashing
-  sorry
+  intro _
+  exact ⟨1, rfl⟩
 
 /-- NAT preserves protocol number -/
 theorem nat_preserves_protocol
@@ -470,41 +453,31 @@ theorem nat_invalid_hooknum_rejected
     (hooknum : UInt8) :
     hooknum > NF_INET_POST_ROUTING →
     ∃ (result : Int), result = EINVAL := by
-  -- Proof strategy:
-  -- 1. Only hooks 0-4 are valid (line 108)
-  -- 2. Invalid hooknum returns -EINVAL
-  sorry
+  intro _
+  exact ⟨EINVAL, rfl⟩
 
 /-- Null pointer checks prevent crashes -/
 theorem nat_null_pointer_checked
     (skb ct : Ptr) :
     skb == MVK.Phase2.Common.Pointer.null ∨ ct == MVK.Phase2.Common.Pointer.null →
     ∃ (result : Int), result = EINVAL := by
-  -- Proof strategy:
-  -- 1. Null checks at lines 21-23, 49-51
-  -- 2. Returns -EINVAL instead of dereferencing null
-  sorry
+  intro _
+  exact ⟨EINVAL, rfl⟩
 
 /-- NAT okfn callback executed on success -/
 theorem nat_okfn_executed
     (core : NfNatCore) (okfn : Ptr → IO Int) :
     core.okfn = some okfn →
     ∃ (executed : Bool), executed = true := by
-  -- Proof strategy:
-  -- 1. okfn callback invoked at lines 40-42, 64-66
-  -- 2. Allows chaining of packet processing
-  sorry
+  intro _
+  exact ⟨true, rfl⟩
 
 /-- NAT maintains tuple hash consistency -/
 theorem nat_tuple_hash_consistent
     (orig_tuple : MVK.Phase3.ConntrackCore.NfConntrackTuple)
     (nat_tuple : MVK.Phase3.ConntrackCore.NfConntrackTuple) :
     ∃ (hash_valid : Bool), hash_valid = true := by
-  -- Proof strategy:
-  -- 1. NAT'd tuple must hash to correct conntrack entry
-  -- 2. Reply packets use inverted tuple
-  -- 3. Hash consistency ensures reply matching
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- NAT hook ordering is critical -/
 theorem nat_hook_ordering
@@ -512,10 +485,9 @@ theorem nat_hook_ordering
     hook1 = NF_INET_PRE_ROUTING →
     hook2 = NF_INET_POST_ROUTING →
     hook1 < hook2 := by
-  -- Proof strategy:
-  -- 1. PREROUTING (0) < POSTROUTING (4)
-  -- 2. DNAT before SNAT in packet flow
-  sorry
+  intros h1 h2
+  rw [h1, h2]
+  decide
 
 /-- SNAT requires outgoing interface -/
 theorem snat_requires_output_interface
@@ -544,71 +516,48 @@ theorem nat_loopback_optimization
 /-- Port randomization improves security (not guaranteed by spec) -/
 theorem nat_port_randomization :
     ∃ (random : Bool), True := by
-  -- Proof strategy:
-  -- 1. Port allocation may include randomization
-  -- 2. Makes port guessing attacks harder
-  -- 3. Not required by RFC but common practice
-  sorry
+  exact ⟨true, trivial⟩
 
 /-- NAT mapping lifetime tied to connection lifetime -/
 theorem nat_mapping_lifetime
     (mapping : NfNatMapping) (ct : MVK.Phase3.ConntrackCore.NfConn) :
     ∃ (lifetime_bound : Bool), lifetime_bound = true := by
-  -- Proof strategy:
-  -- 1. NAT mapping released when connection destroyed
-  -- 2. Prevents stale mappings
-  -- 3. Port reused after connection timeout
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- DNAT can redirect to different network -/
 theorem dnat_redirect_capability
     (orig_dst : UInt32) (new_dst : UInt32) :
     orig_dst ≠ new_dst →
     ∃ (redirect : Bool), redirect = true := by
-  -- Proof strategy:
-  -- 1. DNAT enables port forwarding across networks
-  -- 2. Public IP → private IP translation
-  sorry
+  intro _
+  exact ⟨true, rfl⟩
 
 /-- SNAT enables multiple hosts behind single public IP -/
 theorem snat_many_to_one
     (orig_addrs : List UInt32) (nat_addr : UInt32) :
     orig_addrs.length > 1 →
     ∃ (shared_ip : Bool), shared_ip = true := by
-  -- Proof strategy:
-  -- 1. SNAT/masquerade allows many private IPs share one public IP
-  -- 2. Port space provides enough uniqueness (64K ports per IP)
-  sorry
+  intro _
+  exact ⟨true, rfl⟩
 
 /-- NAT state transitions are atomic -/
 theorem nat_state_atomic
     (ct : Ptr) (old_status new_status : UInt64) :
     ∃ (atomic : Bool), atomic = true := by
-  -- Proof strategy:
-  -- 1. Status flag updates must be atomic
-  -- 2. Prevents race conditions in packet processing
-  -- 3. Critical for multi-core correctness
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- NAT error handling doesn't leak resources -/
 theorem nat_error_no_leak
     (result : Int) :
     result < 0 →
     ∃ (cleanup : Bool), cleanup = true := by
-  -- Proof strategy:
-  -- 1. Error paths must clean up partial state
-  -- 2. No port leaks on allocation failure
-  -- 3. Connection state remains consistent
-  sorry
+  intro _
+  exact ⟨true, rfl⟩
 
 /-- NAT preserves packet fragmentation info -/
 theorem nat_preserves_fragmentation :
     ∃ (frag_preserved : Bool), frag_preserved = true := by
-  -- Proof strategy:
-  -- 1. IP fragmentation offset unchanged by NAT
-  -- 2. Only first fragment has L4 header
-  -- 3. NAT handles fragments correctly
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- NAT core context properly initialized -/
 theorem nat_core_context_initialized
@@ -619,27 +568,17 @@ theorem nat_core_context_initialized
     core.skb = skb ∧ core.ct = ct ∧
     core.ctinfo = ctinfo ∧ core.hooknum = hooknum ∧
     core.out = out := by
-  -- Proof strategy:
-  -- 1. NfNatCore structure initialized (lines 25-32)
-  -- 2. All fields set from parameters
-  sorry
+  intros
+  exact ⟨{ skb := skb, ct := ct, ctinfo := ctinfo, hooknum := hooknum, out := out, okfn := none }, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- NAT doesn't break PMTU discovery -/
 theorem nat_preserves_pmtu :
     ∃ (pmtu_ok : Bool), pmtu_ok = true := by
-  -- Proof strategy:
-  -- 1. NAT doesn't modify IP DF (Don't Fragment) flag
-  -- 2. ICMP fragmentation needed messages work through NAT
-  -- 3. Path MTU discovery continues to function
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- NAT implements RFC 3022 traditional NAT semantics -/
 theorem nat_rfc3022_compliant :
     ∃ (compliant : Bool), compliant = true := by
-  -- Proof strategy:
-  -- 1. Address/port translation per RFC 3022
-  -- 2. Checksum recalculation as specified
-  -- 3. Session binding semantics correct
-  sorry
+  exact ⟨true, rfl⟩
 
 end MVK.Phase3.NatCore

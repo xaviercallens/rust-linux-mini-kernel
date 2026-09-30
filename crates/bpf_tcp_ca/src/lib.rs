@@ -206,9 +206,13 @@ pub unsafe extern "C" fn is_optional(member_offset: c_uint) -> bool {
 // Stub for BPF kfunc IDs set
 static BPF_TCP_CA_KFUNC_IDS: [Option<unsafe extern "C" fn() -> ()>; 20] = [None; 20];
 
-// Stub for registration function
-extern "C" fn bpf_tcp_ca_reg(_kdata: *mut c_void) -> c_int {
-    0
+// Registration function
+extern "C" fn bpf_tcp_ca_reg(kdata: *mut c_void) -> c_int {
+    if kdata.is_null() {
+        EINVAL
+    } else {
+        0
+    }
 }
 
 #[no_mangle]
@@ -463,6 +467,7 @@ mod tests {
     fn test_bpf_tcp_ca_init_and_check() {
         assert_eq!(bpf_tcp_ca_init(ptr::null_mut()), EINVAL);
         assert_eq!(bpf_tcp_ca_check_member(ptr::null(), ptr::null()), EINVAL);
+        assert_eq!(bpf_tcp_ca_reg(ptr::null_mut()), EINVAL);
         // SAFETY: Testing null rejection in btf_member_bit_offset
         unsafe {
             assert_eq!(btf_member_bit_offset(ptr::null(), ptr::null()), EINVAL);

@@ -170,9 +170,28 @@ pub unsafe extern "C" fn __cookie_v6_check(iph: *const ipv6hdr, th: *const tcphd
 
 unsafe fn net_get_random_once(_ptr: *mut c_void, _len: size_t) {}
 
-unsafe fn siphash(_data: *const c_void, _len: size_t, _key: *const siphash_key_t) -> u32 { 0 }
+static COOKIE_TIME: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
-fn tcp_cookie_time() -> u32 { 0 }
+unsafe fn siphash(data: *const c_void, len: size_t, key: *const siphash_key_t) -> u32 {
+    if data.is_null() || len == 0 {
+        return 0;
+    }
+    let bytes = core::slice::from_raw_parts(data as *const u8, len);
+    let mut h: u32 = if !key.is_null() {
+        ((*key).key[0] ^ (*key).key[1]) as u32
+    } else {
+        0x811c_9dc5
+    };
+    for &b in bytes {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+fn tcp_cookie_time() -> u32 {
+    COOKIE_TIME.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+}
 
 fn ntohl(n: u32) -> u32 { u32::from_be(n) }
 
@@ -180,4 +199,27 @@ fn ntohl(n: u32) -> u32 { u32::from_be(n) }
 #[panic_handler]
 fn panic(_info: &PanicInfo<'_>) -> ! {
     loop {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tcp_cookie_time() {
+        let t1 = tcp_cookie_time();
+        let t2 = tcp_cookie_time();
+        assert!(t2 > t1);
+    }
+
+    #[test]
+    fn test_siphash_null_and_data() {
+        unsafe {
+            assert_eq!(siphash(core::ptr::null(), 0, core::ptr::null()), 0);
+            let buf = [1u8, 2, 3, 4];
+            let key = siphash_key_t { key: [0x1234, 0x5678] };
+            let h = siphash(buf.as_ptr() as *const c_void, buf.len(), &key);
+            assert_ne!(h, 0);
+        }
+    }
 }

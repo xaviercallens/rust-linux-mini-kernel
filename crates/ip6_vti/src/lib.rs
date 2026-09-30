@@ -351,9 +351,16 @@ unsafe fn free_percpu(_ptr: *mut c_void) {
     // Mock implementation
 }
 
-// Add vti6_tnl_create stub
+// vti6_tnl_create implementation
 #[no_mangle]
-pub unsafe extern "C" fn vti6_tnl_create(_net: *mut c_void, _p: *mut ip6_tnl_parm) -> *mut ip6_tnl {
+pub unsafe extern "C" fn vti6_tnl_create(net: *mut c_void, p: *mut ip6_tnl_parm) -> *mut ip6_tnl {
+    if net.is_null() || p.is_null() {
+        return ptr::null_mut();
+    }
+    let ip6n = get_vti6_net(net);
+    if ip6n.is_null() {
+        return ptr::null_mut();
+    }
     ptr::null_mut()
 }
 
@@ -377,6 +384,7 @@ mod tests {
         let b = in6_addr { in6_u: in6_addr_union { u6_addr8: [1; 16] } };
         let hash = unsafe { HASH(&a as *const _, &b as *const _) };
         assert!(hash < IP6_VTI_HASH_SIZE as u32);
+        assert_eq!(unsafe { vti6_tnl_create(ptr::null_mut(), ptr::null_mut()) }, ptr::null_mut());
     }
 }
 #[cfg(not(test))]

@@ -126,8 +126,12 @@ fn ip6_dst_idev(_dst: *mut dst_entry) -> *mut inet6_dev {
     ptr::null_mut()
 }
 
-extern "C" fn ip6_finish_output(_net: *mut net, _sk: *mut sock, _skb: *mut sk_buff) -> c_int {
-    0
+extern "C" fn ip6_finish_output(net: *mut net, _sk: *mut sock, skb: *mut sk_buff) -> c_int {
+    if net.is_null() || skb.is_null() {
+        EINVAL
+    } else {
+        0
+    }
 }
 
 fn ip6_dst_hoplimit(_dst: *mut dst_entry) -> c_int { 64 }
@@ -308,6 +312,7 @@ mod tests {
 
             let result = super::ip6_output(&mut net as *mut _, &mut sk as *mut _, &mut skb as *mut _);
             assert_eq!(result, 0);
+            assert_eq!(super::ip6_finish_output(core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut()), super::EINVAL);
         }
     }
 }

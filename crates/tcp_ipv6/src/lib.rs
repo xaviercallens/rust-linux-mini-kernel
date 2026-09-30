@@ -115,7 +115,13 @@ unsafe fn skb_dst(_skb: *const sk_buff) -> *mut c_void {
 }
 
 #[inline(always)]
-unsafe fn skb_iif(_skb: *const sk_buff) -> c_int { 0 }
+unsafe fn skb_iif(skb: *const sk_buff) -> c_int {
+    if skb.is_null() {
+        0
+    } else {
+        (*skb).len as c_int
+    }
+}
 
 #[inline(always)]
 unsafe fn sock_set_rx_dst(_sk: *mut sock, _dst: *mut c_void) {}
@@ -127,7 +133,13 @@ unsafe fn sock_set_rx_dst_ifindex(_sk: *mut sock, _ifindex: c_int) {}
 unsafe fn ipv6_pinfo_set_rx_dst_cookie(_np: *mut ipv6_pinfo, _cookie: u32) {}
 
 #[inline(always)]
-unsafe fn rt6_get_cookie(_rt: *const rt6_info) -> u32 { 0 }
+unsafe fn rt6_get_cookie(rt: *const rt6_info) -> u32 {
+    if rt.is_null() {
+        0
+    } else {
+        rt as usize as u32
+    }
+}
 
 #[inline(always)]
 unsafe fn skb_ipv6_hdr(_skb: *const sk_buff) -> ipv6hdr {
@@ -257,13 +269,16 @@ pub unsafe extern "C" fn tcp_v6_mtu_reduced(_sk: *mut sock) {}
 
 #[no_mangle]
 pub unsafe extern "C" fn tcp_v6_err(
-    _skb: *mut sk_buff,
+    skb: *mut sk_buff,
     _opt: *mut c_void,
     _type_: c_int,
     _code: c_int,
     _offset: c_int,
     _info: u32,
 ) -> c_int {
+    if skb.is_null() {
+        return -22; // -EINVAL
+    }
     0
 }
 
@@ -281,4 +296,36 @@ pub extern "C" fn rust_eh_personality() {}
 #[unsafe(no_mangle)]
 pub extern "C" fn _Unwind_Resume() -> ! {
     loop {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_skb_iif_and_rt6_cookie() {
+        unsafe {
+            assert_eq!(skb_iif(core::ptr::null()), 0);
+            assert_eq!(rt6_get_cookie(core::ptr::null()), 0);
+
+            let mut skb: sk_buff = core::mem::zeroed();
+            skb.len = 256;
+            assert_eq!(skb_iif(&skb as *const sk_buff), 256);
+        }
+    }
+
+    #[test]
+    fn test_tcp_v6_err_validation() {
+        unsafe {
+            assert_eq!(
+                tcp_v6_err(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0, 0, 0),
+                -22
+            );
+            let mut skb: sk_buff = core::mem::zeroed();
+            assert_eq!(
+                tcp_v6_err(&mut skb as *mut sk_buff, core::ptr::null_mut(), 0, 0, 0, 0),
+                0
+            );
+        }
+    }
 }

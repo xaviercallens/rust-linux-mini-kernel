@@ -470,6 +470,7 @@ pub fn evaluate_syscall(pid: u32, syscall_nr: u32, args: [u64; 6], ip: u64) -> V
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn ebpf_firewall_init() -> i32 {
+    let _ = BLOCKED_ATTACK_COUNT.load(Ordering::Relaxed);
     0
 }
 
