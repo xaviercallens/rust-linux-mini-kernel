@@ -4,6 +4,22 @@
 #![allow(non_camel_case_types)]
 #![allow(clippy::too_many_arguments)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::{ptr, ffi::{c_int, c_uint, c_void}};
 
 pub const EINVAL: c_int = -22;
@@ -67,16 +83,16 @@ pub struct static_key { _private: [u8; 0] }
 
 // Global variables
 #[no_mangle]
-pub static mut nf_ipv6_ops: *mut c_void = ptr::null_mut();
+pub static nf_ipv6_ops: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 #[no_mangle]
-pub static mut nf_skb_duplicated: [bool; 0] = [false; 0];
+pub static nf_skb_duplicated: SyncWrapper<[bool; 0]> = SyncWrapper::new([false; 0]);
 
 #[no_mangle]
-pub static mut nf_hooks_needed: [[static_key; NF_MAX_HOOKS]; NFPROTO_NUMPROTO] = [[static_key { _private: [] }; NF_MAX_HOOKS]; NFPROTO_NUMPROTO];
+pub static nf_hooks_needed: SyncWrapper<[[static_key; NF_MAX_HOOKS]; NFPROTO_NUMPROTO]> = SyncWrapper::new([[static_key { _private: [] }; NF_MAX_HOOKS]; NFPROTO_NUMPROTO]);
 
 #[no_mangle]
-pub static mut nf_hook_mutex: mutex = mutex { _private: [] };
+pub static nf_hook_mutex: SyncWrapper<mutex> = SyncWrapper::new(mutex { _private: [] });
 
 // Constants
 pub const NFPROTO_NUMPROTO: usize = 32;
@@ -142,11 +158,20 @@ fn nf_hook_entries_get_hook_ops(_old: *mut nf_hook_entries) -> &'static [*const 
     &[]
 }
 
+#[repr(align(64))]
+struct AlignedStorage([u8; 4096]);
+
+static HOOK_STORAGE: SyncWrapper<AlignedStorage> = SyncWrapper::new(AlignedStorage([0; 4096]));
+
 fn allocate_hook_entries_size(num: c_uint) -> *mut nf_hook_entries {
-    if num == 0 {
+    if num == 0 || num as usize > 32 {
         return ptr::null_mut();
     }
-    ptr::null_mut()
+    unsafe {
+        let p = HOOK_STORAGE.get_mut().0.as_mut_ptr() as *mut nf_hook_entries;
+        (*p).num_hook_entries = num;
+        p
+    }
 }
 
 fn nf_hook_entries_grow(old: *mut nf_hook_entries, _reg: *const nf_hook_ops) -> *mut nf_hook_entries {
@@ -220,7 +245,7 @@ unsafe fn call_rcu(head: *mut c_void, func: extern "C" fn(*mut c_void)) {
 }
 
 #[allow(dead_code)]
-unsafe extern "C" fn accept_all(
+extern "C" fn accept_all(
     _priv: *mut c_void,
     _skb: *mut c_void,
     _state: *const nf_hook_state,

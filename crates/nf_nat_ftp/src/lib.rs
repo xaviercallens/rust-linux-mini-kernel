@@ -15,6 +15,22 @@
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons)]
 
 use core::{ffi::c_void, ptr};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const NF_DROP: c_int = 0x01;
@@ -89,7 +105,6 @@ unsafe extern "C" {
     fn nf_nat_helper_unregister(helper: *const nf_nat_helper);
     fn synchronize_rcu();
     fn RCU_INIT_POINTER(p: *mut *mut c_void, v: *mut c_void);
-    static mut nf_nat_ftp_hook: *mut c_void;
     static nat_helper_ftp: nf_nat_helper;
 }
 
@@ -259,18 +274,18 @@ pub unsafe extern "C" fn nf_nat_ftp(
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_nat_ftp_fini() {
-    nf_nat_helper_unregister(ptr::addr_of_mut!(NAT_HELPER_FTP));
-    RCU_INIT_POINTER(ptr::addr_of_mut!(NF_NAT_FTP_HOOK), ptr::null_mut());
+    nf_nat_helper_unregister(NAT_HELPER_FTP.get_mut());
+    RCU_INIT_POINTER(NF_NAT_FTP_HOOK.get_mut(), ptr::null_mut());
     synchronize_rcu();
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_nat_ftp_init() -> c_int {
-    if !NF_NAT_FTP_HOOK.is_null() {
+    if !(*NF_NAT_FTP_HOOK.get_mut()).is_null() {
         return -1; // BUG_ON
     }
-    nf_nat_helper_register(ptr::addr_of_mut!(NAT_HELPER_FTP));
-    RCU_INIT_POINTER(ptr::addr_of_mut!(NF_NAT_FTP_HOOK), nf_nat_ftp as *mut c_void);
+    nf_nat_helper_register(NAT_HELPER_FTP.get_mut());
+    RCU_INIT_POINTER(NF_NAT_FTP_HOOK.get_mut(), nf_nat_ftp as *mut c_void);
     0
 }
 
@@ -284,13 +299,13 @@ pub unsafe extern "C" fn warn_set(_val: *const u8, _kp: *const c_void) -> c_int 
 // Constants
 static NAT_HELPER_NAME: &[u8] = b"ftp\0";
 
-static mut NAT_HELPER_FTP: nf_nat_helper = nf_nat_helper {
+static NAT_HELPER_FTP: SyncWrapper<nf_nat_helper> = SyncWrapper::new(nf_nat_helper {
     name: NAT_HELPER_NAME.as_ptr() as *const c_char,
-};
+});
 
 // Module macros
 #[no_mangle]
-pub static mut NF_NAT_FTP_HOOK: *mut c_void = ptr::null_mut();
+pub static NF_NAT_FTP_HOOK: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 // FFI compatibility functions (only unique ones, rest from kernel_types)
 #[no_mangle]
@@ -310,11 +325,11 @@ pub unsafe extern "C" fn pr_info(_msg: *const u8) {
 
 // Module exports
 #[no_mangle]
-pub static mut NF_NAT_FTP_MODULE: Module = Module {
+pub static NF_NAT_FTP_MODULE: SyncWrapper<Module> = SyncWrapper::new(Module {
     license: b"GPL\0".as_ptr() as *const u8,
     author: b"Rusty Russell <rusty@rustcorp.com.au>\0".as_ptr() as *const u8,
     description: b"ftp NAT helper\0".as_ptr() as *const u8,
-};
+});
 
 #[repr(C)]
 struct Module {

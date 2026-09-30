@@ -15,6 +15,22 @@
 
 use core::ffi::c_void;
 use core::ptr;
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 const NMBD_PORT: u16 = 137; const IPPROTO_UDP: u8 = 17; const NFPROTO_IPV4: u8 = 2;
@@ -59,21 +75,21 @@ struct nf_conntrack_helper {
 }
 
 // Module parameters
-static mut TIMEOUT: u32 = 3;
+static TIMEOUT: SyncWrapper<u32> = SyncWrapper::new(3);
 
 // Expect policy
-static mut EXP_POLICY: nf_conntrack_expect_policy = nf_conntrack_expect_policy {
+static EXP_POLICY: SyncWrapper<nf_conntrack_expect_policy> = SyncWrapper::new(nf_conntrack_expect_policy {
     max_expected: 1,
     timeout: 3,
-};
+});
 
 // Function implementations
 #[no_mangle]
 extern "C" fn netbios_ns_help(skb: *mut c_void, protoff: u32, ct: *mut c_void, ctinfo: u32) -> i32 {
-    unsafe { nf_conntrack_broadcast_help(skb, ct, ctinfo, TIMEOUT) }
+    unsafe { nf_conntrack_broadcast_help(skb, ct, ctinfo, *TIMEOUT.get_mut()) }
 }
 
-static mut HELPER: nf_conntrack_helper = nf_conntrack_helper {
+static HELPER: SyncWrapper<nf_conntrack_helper> = SyncWrapper::new(nf_conntrack_helper {
     name: HELPER_NAME.as_ptr() as *const c_char,
     tuple: nfct_tuple {
         src: nfct_tuple_src {
@@ -94,7 +110,7 @@ static mut HELPER: nf_conntrack_helper = nf_conntrack_helper {
     expect_policy: ptr::null_mut(),
     me: ptr::null_mut(),
     help: netbios_ns_help,
-};
+});
 
 unsafe extern "C" {
     fn nf_conntrack_helper_register(helper: *mut nf_conntrack_helper) -> c_int;
@@ -111,23 +127,23 @@ unsafe extern "C" {
 pub extern "C" fn nf_conntrack_netbios_ns_init() -> c_int {
     unsafe {
         // SAFETY: EXP_POLICY is valid and properly initialized
-        EXP_POLICY.timeout = TIMEOUT;
+        (*EXP_POLICY.get_mut()).timeout = *TIMEOUT.get_mut();
 
         // Register the helper
-        nf_conntrack_helper_register(&mut HELPER)
+        nf_conntrack_helper_register(HELPER.get_mut())
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn nf_conntrack_netbios_ns_fini() {
     unsafe {
-        nf_conntrack_helper_unregister(&mut HELPER);
+        nf_conntrack_helper_unregister(HELPER.get_mut());
     }
 }
 
 // Module parameters (simplified for Rust)
 #[no_mangle]
-pub static mut module_param_timeout: u32 = 3;
+pub static module_param_timeout: SyncWrapper<u32> = SyncWrapper::new(3);
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {

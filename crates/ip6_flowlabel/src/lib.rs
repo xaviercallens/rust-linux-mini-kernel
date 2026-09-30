@@ -13,6 +13,22 @@
 #![allow(clippy::all)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe, non_upper_case_globals)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ::kernel_types::{requires, ensures};
@@ -92,11 +108,11 @@ pub struct Ip6FlSocklist {
 
 // Static variables
 static FL_SIZE: AtomicUsize = AtomicUsize::new(0);
-static mut FL_HT: [*mut Ip6Flowlabel; FL_HASH_MASK as usize + 1] =
-    [ptr::null_mut(); FL_HASH_MASK as usize + 1];
-static mut IP6_FL_GC_TIMER: TimerList = TimerList { _priv: ptr::null_mut(), expires: 0 };
-static mut IP6_FL_LOCK: SpinLock = SpinLock { _priv: ptr::null_mut() };
-static mut IP6_SK_FL_LOCK: SpinLock = SpinLock { _priv: ptr::null_mut() };
+static FL_HT: SyncWrapper<[*mut Ip6Flowlabel; FL_HASH_MASK as usize + 1]> =
+    SyncWrapper::new([ptr::null_mut(); FL_HASH_MASK as usize + 1]);
+static IP6_FL_GC_TIMER: SyncWrapper<TimerList> = SyncWrapper::new(TimerList { _priv: ptr::null_mut(), expires: 0 });
+static IP6_FL_LOCK: SyncWrapper<SpinLock> = SyncWrapper::new(SpinLock { _priv: ptr::null_mut() });
+static IP6_SK_FL_LOCK: SyncWrapper<SpinLock> = SyncWrapper::new(SpinLock { _priv: ptr::null_mut() });
 
 #[no_mangle]
 pub static IPV6_FLOWLABEL_EXCLUSIVE: AtomicUsize = AtomicUsize::new(0);
@@ -109,10 +125,10 @@ pub unsafe extern "C" fn ip6_fl_gc(_unused: *mut TimerList) {
     let now = jiffies();
     let mut sched: c_ulong = 0;
 
-    spin_lock(core::ptr::addr_of_mut!(IP6_FL_LOCK));
+    spin_lock(IP6_FL_LOCK.get_mut());
 
     for i in 0..=FL_HASH_MASK as usize {
-        let mut flp: *mut *mut Ip6Flowlabel = core::ptr::addr_of_mut!(FL_HT[i]);
+        let mut flp: *mut *mut Ip6Flowlabel = &mut (*FL_HT.get_mut())[i] as *mut *mut Ip6Flowlabel;
         while !(*flp).is_null() {
             let fl = *flp;
             if (*fl).users.load(Ordering::Relaxed) == 0 {
@@ -140,16 +156,16 @@ pub unsafe extern "C" fn ip6_fl_gc(_unused: *mut TimerList) {
     }
 
     if sched > 0 {
-        mod_timer(core::ptr::addr_of_mut!(IP6_FL_GC_TIMER), sched);
+        mod_timer(IP6_FL_GC_TIMER.get_mut(), sched);
     }
 
-    spin_unlock(core::ptr::addr_of_mut!(IP6_FL_LOCK));
+    spin_unlock(IP6_FL_LOCK.get_mut());
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn __fl_lookup(net: *mut Net, label: u32) -> *mut Ip6Flowlabel {
     let hash = fl_hash(label);
-    let mut fl = FL_HT[hash];
+    let mut fl = (*FL_HT.get_mut())[hash];
 
     while !fl.is_null() {
         if (*fl).label == label && net_eq((*fl).fl_net, net) {
@@ -203,7 +219,7 @@ pub extern "C" fn fl_free_rcu(_rcu: *mut RcuHead) {
 
 #[no_mangle]
 pub unsafe extern "C" fn fl_release(fl: *mut Ip6Flowlabel) {
-    spin_lock_bh(&raw mut IP6_FL_LOCK);
+    spin_lock_bh(IP6_FL_LOCK.get_mut());
 
     (*fl).lastuse = jiffies();
     if atomic_dec_and_test(core::ptr::addr_of_mut!((*fl).users)) {
@@ -220,20 +236,20 @@ pub unsafe extern "C" fn fl_release(fl: *mut Ip6Flowlabel) {
             kfree(opt);
         }
 
-        if !timer_pending(&raw mut IP6_FL_GC_TIMER) || time_after(IP6_FL_GC_TIMER.expires, ttd) {
-            mod_timer(&raw mut IP6_FL_GC_TIMER, ttd);
+        if !timer_pending(IP6_FL_GC_TIMER.get_mut()) || time_after((*IP6_FL_GC_TIMER.get_mut()).expires, ttd) {
+            mod_timer(IP6_FL_GC_TIMER.get_mut(), ttd);
         }
     }
 
-    spin_unlock_bh(&raw mut IP6_FL_LOCK);
+    spin_unlock_bh(IP6_FL_LOCK.get_mut());
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ip6_fl_purge(net: *mut Net) {
-    spin_lock_bh(&raw mut IP6_FL_LOCK);
+    spin_lock_bh(IP6_FL_LOCK.get_mut());
 
     for i in 0..=FL_HASH_MASK as usize {
-        let mut flp = core::ptr::addr_of_mut!(FL_HT[i]);
+        let mut flp = &mut (*FL_HT.get_mut())[i] as *mut *mut Ip6Flowlabel;
         while !(*flp).is_null() {
             let fl = *flp;
             if net_eq((*fl).fl_net, net) && (*fl).users.load(Ordering::Relaxed) == 0 {
@@ -246,7 +262,7 @@ pub unsafe extern "C" fn ip6_fl_purge(net: *mut Net) {
         }
     }
 
-    spin_unlock_bh(&raw mut IP6_FL_LOCK);
+    spin_unlock_bh(IP6_FL_LOCK.get_mut());
 }
 
 #[no_mangle]
@@ -257,7 +273,7 @@ pub unsafe extern "C" fn fl_intern(
 ) -> *mut Ip6Flowlabel {
     (*fl).label = label & 0x0000000F; // IPV6_FLOWLABEL_MASK
 
-    spin_lock_bh(&raw mut IP6_FL_LOCK);
+    spin_lock_bh(IP6_FL_LOCK.get_mut());
 
     if label == 0 {
         loop {
@@ -273,16 +289,16 @@ pub unsafe extern "C" fn fl_intern(
         let lfl = __fl_lookup(net, (*fl).label);
         if !lfl.is_null() {
             atomic_inc(core::ptr::addr_of_mut!((*lfl).users));
-            spin_unlock_bh(&raw mut IP6_FL_LOCK);
+            spin_unlock_bh(IP6_FL_LOCK.get_mut());
             return lfl;
         }
     }
 
     (*fl).lastuse = jiffies();
-    (*fl).next = FL_HT[FL_HASH((*fl).label) as usize];
-    FL_HT[FL_HASH((*fl).label) as usize] = fl;
+    (*fl).next = (*FL_HT.get_mut())[FL_HASH((*fl).label) as usize];
+    (*FL_HT.get_mut())[FL_HASH((*fl).label) as usize] = fl;
     FL_SIZE.fetch_add(1, Ordering::Relaxed);
-    spin_unlock_bh(&raw mut IP6_FL_LOCK);
+    spin_unlock_bh(IP6_FL_LOCK.get_mut());
 
     ptr::null_mut()
 }
@@ -315,18 +331,18 @@ pub unsafe extern "C" fn fl6_free_socklist(sk: *mut Sock) {
         return;
     }
 
-    spin_lock_bh(&raw mut IP6_SK_FL_LOCK);
+    spin_lock_bh(IP6_SK_FL_LOCK.get_mut());
     let sfl = (*np).ipv6_fl_list;
     while !sfl.is_null() {
         (*np).ipv6_fl_list = (*sfl).next;
-        spin_unlock_bh(&raw mut IP6_SK_FL_LOCK);
+        spin_unlock_bh(IP6_SK_FL_LOCK.get_mut());
 
         fl_release((*sfl).fl);
         kfree_rcu(sfl as *mut c_void, &raw mut (*sfl).rcu);
 
-        spin_lock_bh(&raw mut IP6_SK_FL_LOCK);
+        spin_lock_bh(IP6_SK_FL_LOCK.get_mut());
     }
-    spin_unlock_bh(&raw mut IP6_SK_FL_LOCK);
+    spin_unlock_bh(IP6_SK_FL_LOCK.get_mut());
 }
 
 #[no_mangle]

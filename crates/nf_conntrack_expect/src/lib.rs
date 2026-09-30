@@ -14,6 +14,22 @@
 #![allow(clippy::transmutes)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::{ptr, ffi::{c_int, c_uint, c_ulong}};
 
 #[cfg(not(test))]
@@ -23,6 +39,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 #[unsafe(no_mangle)]
+#[cfg(not(test))]
 pub extern "C" fn rust_eh_personality() {}
 
 pub const EINVAL: c_int = -22;
@@ -131,7 +148,7 @@ pub unsafe extern "C" fn __nf_ct_expect_find(
     }
 
     let h = nf_ct_expect_dst_hash(n, tuple);
-    let head = &(*NF_CT_EXPECT_HASH.offset(h as isize));
+    let head = &(*(*NF_CT_EXPECT_HASH.get_mut()).offset(h as isize));
 
     let mut cur = unsafe { (*head).first };
     while !cur.is_null() {
@@ -163,7 +180,6 @@ pub unsafe extern "C" fn nf_ct_expect_find_get(
 }
 
 unsafe extern "C" {
-    static mut nf_ct_expect_hash: *mut hlist_head;
 
     fn nfct_help(ct: *mut nf_conn) -> *mut nf_conn_help;
     fn nf_ct_exp_net(exp: *mut nf_conntrack_expect) -> *mut net;
@@ -201,11 +217,11 @@ unsafe extern "C" {
 
 // Exported Symbols
 #[no_mangle]
-pub static mut NF_CT_EXPECT_HSIZE: c_uint = 0;
+pub static NF_CT_EXPECT_HSIZE: SyncWrapper<c_uint> = SyncWrapper::new(0);
 #[no_mangle]
-pub static mut NF_CT_EXPECT_HASH: *mut hlist_head = ptr::null_mut();
+pub static NF_CT_EXPECT_HASH: SyncWrapper<*mut hlist_head> = SyncWrapper::new(ptr::null_mut());
 #[no_mangle]
-pub static mut NF_CT_EXPECT_MAX: c_uint = 0;
+pub static NF_CT_EXPECT_MAX: SyncWrapper<c_uint> = SyncWrapper::new(0);
 
 // Additional required functions and types would be defined here
 // ... (omitted for brevity)
