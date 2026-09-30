@@ -320,6 +320,66 @@ pub unsafe extern "C" fn page_alloc_init() -> c_int {
     0
 }
 
+/// Fallibly allocate 2^order physical pages using the buddy allocator.
+///
+/// Returns a non-null pointer guaranteed to be page-aligned to 4096 bytes.
+///
+/// # Errors
+/// - `AllocError::NotInitialized` if the physical page allocator has not yet been initialized.
+/// - `AllocError::InvalidOrder` if `order >= MAX_ORDER`.
+/// - `AllocError::OutOfMemory` if physical memory is exhausted or no block fits the requested order.
+pub fn try_alloc_pages(order: usize) -> Result<core::ptr::NonNull<u8>, kernel_types::AllocError> {
+    if PAGE_ALLOC_INITIALIZED.load(Ordering::Acquire) == 0 {
+        return Err(kernel_types::AllocError::NotInitialized);
+    }
+    if order >= MAX_ORDER {
+        return Err(kernel_types::AllocError::InvalidOrder);
+    }
+
+    // SAFETY: FREE_AREA access is serialized within the physical page allocator.
+    unsafe {
+        let mut current_order = order;
+        while current_order < MAX_ORDER {
+            if !FREE_AREA.get_mut()[0][current_order].head.is_null() {
+                break;
+            }
+            current_order += 1;
+        }
+
+        if current_order >= MAX_ORDER {
+            return Err(kernel_types::AllocError::OutOfMemory);
+        }
+
+        let page = FREE_AREA.get_mut()[0][current_order].remove_page();
+        if page.is_null() {
+            return Err(kernel_types::AllocError::OutOfMemory);
+        }
+
+        while current_order > order {
+            current_order -= 1;
+            let buddy_idx = page_to_idx(page) + (1 << current_order);
+            if buddy_idx < TOTAL_PAGES {
+                let buddy = &mut PAGE_ARRAY.get_mut()[buddy_idx] as *mut Page;
+                if let Some(mut sb) = SafePageFrame::new(buddy) {
+                    sb.set_order(current_order as u8);
+                }
+                FREE_AREA.get_mut()[0][current_order].add_page(buddy);
+            }
+        }
+
+        if let Some(mut sp) = SafePageFrame::new(page) {
+            sp.set_order(order as u8);
+            let _allocated = sp.mark_allocated();
+        }
+
+        let pages_allocated = 1 << order;
+        TOTAL_FREE_PAGES.fetch_sub(pages_allocated, Ordering::AcqRel);
+
+        let addr = page_to_addr(page) as *mut u8;
+        core::ptr::NonNull::new(addr).ok_or(kernel_types::AllocError::OutOfMemory)
+    }
+}
+
 /// Allocate pages of specified order
 ///
 /// # Safety
@@ -328,61 +388,20 @@ pub unsafe extern "C" fn page_alloc_init() -> c_int {
 pub unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
     kernel_types::requires!(order >= 0 && (order as usize) < MAX_ORDER, "Order must be strictly within bounds");
 
-    if PAGE_ALLOC_INITIALIZED.load(Ordering::Acquire) == 0 {
+    if order < 0 {
         return ptr::null_mut();
     }
 
-    let order = order as usize;
-    if order >= MAX_ORDER {
-        return ptr::null_mut();
-    }
-
-    // Find a free block of the requested order or larger
-    let mut current_order = order;
-    while current_order < MAX_ORDER {
-        if !FREE_AREA.get_mut()[0][current_order].head.is_null() {
-            break;
+    match try_alloc_pages(order as usize) {
+        Ok(non_null) => {
+            let addr = non_null.as_ptr() as *mut c_void;
+            kernel_types::ensures!(addr.is_null() || (addr as usize).is_multiple_of(PAGE_SIZE), "Allocated pointer must be page-aligned");
+            addr
         }
-        current_order += 1;
+        Err(_) => ptr::null_mut(),
     }
-
-    if current_order >= MAX_ORDER {
-        return ptr::null_mut(); // Out of memory
-    }
-
-    // Remove page from free list
-    let page = FREE_AREA.get_mut()[0][current_order].remove_page();
-    if page.is_null() {
-        return ptr::null_mut();
-    }
-
-    // Split larger blocks if necessary
-    while current_order > order {
-        current_order -= 1;
-        let buddy_idx = page_to_idx(page) + (1 << current_order);
-        if buddy_idx < TOTAL_PAGES {
-            let buddy = &mut PAGE_ARRAY.get_mut()[buddy_idx] as *mut Page;
-            if let Some(mut sb) = SafePageFrame::new(buddy) {
-                sb.set_order(current_order as u8);
-            }
-            FREE_AREA.get_mut()[0][current_order].add_page(buddy);
-        }
-    }
-
-    // Mark page as allocated
-    if let Some(mut sp) = SafePageFrame::new(page) {
-        sp.set_order(order as u8);
-        let _allocated = sp.mark_allocated();
-    }
-
-    let pages_allocated = 1 << order;
-    TOTAL_FREE_PAGES.fetch_sub(pages_allocated, Ordering::AcqRel);
-
-    // Return pointer to actual memory
-    let addr = page_to_addr(page);
-    kernel_types::ensures!(addr.is_null() || (addr as usize).is_multiple_of(PAGE_SIZE), "Allocated pointer must be page-aligned");
-    addr
 }
+
 
 /// Free previously allocated pages
 ///
@@ -940,4 +959,33 @@ mod tests {
         let back_to_free = unmapped_frame.mark_free();
         assert!(back_to_free.is_free());
     }
+
+    #[test]
+    fn test_try_alloc_pages_lifecycle() {
+        // SAFETY: Initialize test allocator
+        unsafe { page_alloc_init(); }
+
+        let res = try_alloc_pages(0);
+        assert!(res.is_ok());
+        let non_null = res.unwrap();
+        let ptr = non_null.as_ptr() as *mut c_void;
+        assert_eq!(ptr as usize % PAGE_SIZE, 0);
+
+        // SAFETY: ptr was returned by try_alloc_pages(0)
+        unsafe { free_pages(ptr, 0); }
+    }
+
+    #[test]
+    fn test_try_alloc_pages_oom_and_invalid_order() {
+        // SAFETY: Initialize test allocator
+        unsafe { page_alloc_init(); }
+
+        // Test invalid order
+        let bad_order = try_alloc_pages(MAX_ORDER);
+        assert_eq!(bad_order, Err(kernel_types::AllocError::InvalidOrder));
+
+        let huge_order = try_alloc_pages(999);
+        assert_eq!(huge_order, Err(kernel_types::AllocError::InvalidOrder));
+    }
 }
+

@@ -63,6 +63,47 @@ fn size_to_order(total_bytes: usize) -> c_int {
     order as c_int
 }
 
+/// Fallibly allocate virtually contiguous memory backed by buddy pages.
+///
+/// Returns a non-null pointer to usable memory following the tracking header.
+///
+/// # Errors
+/// - `AllocError::InvalidSize` if `size == 0` or header addition overflows.
+/// - `AllocError::InvalidOrder` if `order >= 11`.
+/// - `AllocError::OutOfMemory` if physical page allocation fails.
+pub fn try_vmalloc(size: usize) -> Result<core::ptr::NonNull<u8>, kernel_types::AllocError> {
+    if size == 0 {
+        return Err(kernel_types::AllocError::InvalidSize);
+    }
+
+    let header_size = core::mem::size_of::<VmallocArea>();
+    let total_bytes = size.checked_add(header_size).ok_or(kernel_types::AllocError::InvalidSize)?;
+
+    let order = size_to_order(total_bytes);
+    if order >= 11 {
+        return Err(kernel_types::AllocError::InvalidOrder);
+    }
+
+    let page_mem = unsafe { alloc_pages(order) };
+    if page_mem.is_null() {
+        return Err(kernel_types::AllocError::OutOfMemory);
+    }
+
+    let area = page_mem as *mut VmallocArea;
+    let nr_pages = (1 << order) as usize;
+
+    // SAFETY: page_mem is verified non-null and allocated from underlying buddy allocator
+    unsafe {
+        (*area).magic = VMALLOC_MAGIC;
+        (*area).order = order;
+        (*area).size = size;
+        (*area).nr_pages = nr_pages;
+
+        let user_ptr = (page_mem as usize + header_size) as *mut u8;
+        core::ptr::NonNull::new(user_ptr).ok_or(kernel_types::AllocError::OutOfMemory)
+    }
+}
+
 /// Allocate virtually contiguous memory backed by physical pages.
 ///
 /// # Safety
@@ -70,40 +111,12 @@ fn size_to_order(total_bytes: usize) -> c_int {
 /// and released via `vfree`.
 #[no_mangle]
 pub unsafe extern "C" fn vmalloc(size: usize) -> *mut c_void {
-    if size == 0 {
-        return core::ptr::null_mut();
-    }
-
-    let header_size = core::mem::size_of::<VmallocArea>();
-    let total_bytes = match size.checked_add(header_size) {
-        Some(b) => b,
-        None => return core::ptr::null_mut(),
-    };
-
-    let order = size_to_order(total_bytes);
-    if order >= 11 {
-        return core::ptr::null_mut();
-    }
-
-    // SAFETY: Allocating pages from underlying physical page allocator
-    let page_mem = unsafe { alloc_pages(order) };
-    if page_mem.is_null() {
-        return core::ptr::null_mut();
-    }
-
-    let area = page_mem as *mut VmallocArea;
-    let nr_pages = (1 << order) as usize;
-
-    unsafe {
-        (*area).magic = VMALLOC_MAGIC;
-        (*area).order = order;
-        (*area).size = size;
-        (*area).nr_pages = nr_pages;
-
-        // Return memory immediately after the VmallocArea header
-        (page_mem as usize + header_size) as *mut c_void
+    match try_vmalloc(size) {
+        Ok(non_null) => non_null.as_ptr() as *mut c_void,
+        Err(_) => core::ptr::null_mut(),
     }
 }
+
 
 /// Free virtually contiguous memory allocated with `vmalloc`.
 ///
@@ -230,5 +243,39 @@ mod tests {
             assert!(!ptr.is_null());
             vfree(ptr);
         }
+    }
+
+    #[test]
+    fn test_try_vmalloc_success() {
+        let res = try_vmalloc(1024);
+        assert!(res.is_ok());
+        let non_null = res.unwrap();
+        unsafe {
+            let ptr = non_null.as_ptr();
+            for i in 0..1024 {
+                core::ptr::write(ptr.add(i), 0xAA);
+            }
+            assert_eq!(core::ptr::read(ptr), 0xAA);
+            assert_eq!(core::ptr::read(ptr.add(1023)), 0xAA);
+            vfree(ptr as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn test_try_vmalloc_zero_size() {
+        let res = try_vmalloc(0);
+        assert_eq!(res, Err(kernel_types::AllocError::InvalidSize));
+    }
+
+    #[test]
+    fn test_try_vmalloc_overflow() {
+        let res = try_vmalloc(usize::MAX);
+        assert_eq!(res, Err(kernel_types::AllocError::InvalidSize));
+    }
+
+    #[test]
+    fn test_try_vmalloc_order_too_large() {
+        let res = try_vmalloc(64 * 1024 * 1024); // Exceeds order 10 (4096 << 10 = 4MB)
+        assert_eq!(res, Err(kernel_types::AllocError::InvalidOrder));
     }
 }

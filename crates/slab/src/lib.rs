@@ -183,6 +183,75 @@ unsafe fn kmem_cache_grow(cache: *mut KmemCache) -> c_int {
     0
 }
 
+/// Fallibly allocate `size` bytes from the appropriate slab cache.
+///
+/// Returns a non-null pointer zero-initialized.
+///
+/// # Errors
+/// - `AllocError::NotInitialized` if the slab allocator has not been initialized.
+/// - `AllocError::InvalidSize` if `size == 0` or `size > KMALLOC_MAX_SIZE`.
+/// - `AllocError::OutOfMemory` if unable to grow the slab cache or satisfy the allocation.
+pub fn try_kmalloc(size: usize) -> Result<core::ptr::NonNull<u8>, kernel_types::AllocError> {
+    if SLAB_INITIALIZED.load(Ordering::Acquire) == 0 {
+        return Err(kernel_types::AllocError::NotInitialized);
+    }
+    if size == 0 || size > KMALLOC_MAX_SIZE {
+        return Err(kernel_types::AllocError::InvalidSize);
+    }
+
+    // Find appropriate cache
+    let mut cache_idx = 0;
+    for (i, _) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
+        if CACHE_SIZES[i] >= size {
+            cache_idx = i;
+            break;
+        }
+    }
+
+    // SAFETY: KMALLOC_CACHES access is serialized within the kernel allocator.
+    unsafe {
+        let cache = &mut KMALLOC_CACHES.get_mut()[cache_idx] as *mut KmemCache;
+
+        // Try to allocate from existing slabs
+        let mut slab = (*cache).slab_list;
+        while !slab.is_null() {
+            if (*slab).num_free > 0 {
+                let obj = (*slab).free_list;
+                if !obj.is_null() {
+                    (*slab).free_list = (*obj).next;
+                    (*slab).num_free -= 1;
+                    (*cache).allocated_objects += 1;
+
+                    ptr::write_bytes(obj as *mut u8, 0, (*cache).object_size);
+                    return core::ptr::NonNull::new(obj as *mut u8).ok_or(kernel_types::AllocError::OutOfMemory);
+                }
+            }
+            slab = (*slab).next;
+        }
+
+        // Need to grow cache
+        if kmem_cache_grow(cache) < 0 {
+            return Err(kernel_types::AllocError::OutOfMemory);
+        }
+
+        // Retry allocation from newly grown slab
+        slab = (*cache).slab_list;
+        if !slab.is_null() && (*slab).num_free > 0 {
+            let obj = (*slab).free_list;
+            if !obj.is_null() {
+                (*slab).free_list = (*obj).next;
+                (*slab).num_free -= 1;
+                (*cache).allocated_objects += 1;
+
+                ptr::write_bytes(obj as *mut u8, 0, (*cache).object_size);
+                return core::ptr::NonNull::new(obj as *mut u8).ok_or(kernel_types::AllocError::OutOfMemory);
+            }
+        }
+
+        Err(kernel_types::AllocError::OutOfMemory)
+    }
+}
+
 /// Allocate memory of specified size
 ///
 /// # Safety
@@ -194,65 +263,12 @@ pub unsafe extern "C" fn kmalloc(size: c_ulong) -> *mut c_void {
         return ptr::null_mut();
     }
 
-    if SLAB_INITIALIZED.load(Ordering::Acquire) == 0 {
-        return ptr::null_mut();
+    match try_kmalloc(size as usize) {
+        Ok(non_null) => non_null.as_ptr() as *mut c_void,
+        Err(_) => ptr::null_mut(),
     }
-
-    let size = size as usize;
-
-    // Find appropriate cache
-    let mut cache_idx = 0;
-    for (i, _size) in CACHE_SIZES.iter().enumerate().take(NUM_CACHES) {
-        if CACHE_SIZES[i] >= size {
-            cache_idx = i;
-            break;
-        }
-    }
-
-    let cache = &mut KMALLOC_CACHES.get_mut()[cache_idx] as *mut KmemCache;
-
-    // Try to allocate from existing slabs
-    let mut slab = (*cache).slab_list;
-    while !slab.is_null() {
-        if (*slab).num_free > 0 {
-            // Allocate from this slab
-            let obj = (*slab).free_list;
-            if !obj.is_null() {
-                (*slab).free_list = (*obj).next;
-                (*slab).num_free -= 1;
-                (*cache).allocated_objects += 1;
-
-                // Clear the object memory
-                ptr::write_bytes(obj as *mut u8, 0, (*cache).object_size);
-
-                return obj as *mut c_void;
-            }
-        }
-        slab = (*slab).next;
-    }
-
-    // Need to grow cache
-    if kmem_cache_grow(cache) < 0 {
-        return ptr::null_mut();
-    }
-
-    // Retry allocation
-    slab = (*cache).slab_list;
-    if !slab.is_null() && (*slab).num_free > 0 {
-        let obj = (*slab).free_list;
-        if !obj.is_null() {
-            (*slab).free_list = (*obj).next;
-            (*slab).num_free -= 1;
-            (*cache).allocated_objects += 1;
-
-            ptr::write_bytes(obj as *mut u8, 0, (*cache).object_size);
-
-            return obj as *mut c_void;
-        }
-    }
-
-    ptr::null_mut()
 }
+
 
 /// Free previously allocated memory
 ///
@@ -1226,4 +1242,39 @@ mod tests {
             assert_eq!(allocated_final, allocated_before - 1);
         }
     }
+
+    #[test]
+    fn test_try_kmalloc_lifecycle() {
+        // SAFETY: Initialize test allocator
+        unsafe {
+            slab_exit();
+            slab_init();
+
+            let res = try_kmalloc(64);
+            assert!(res.is_ok());
+            let non_null = res.unwrap();
+            let ptr = non_null.as_ptr() as *mut c_void;
+            assert!(!ptr.is_null());
+
+            kfree(ptr);
+        }
+    }
+
+    #[test]
+    fn test_try_kmalloc_boundary_rejection() {
+        // SAFETY: Initialize test allocator
+        unsafe {
+            slab_exit();
+            slab_init();
+
+            // Zero size
+            let zero_res = try_kmalloc(0);
+            assert_eq!(zero_res, Err(kernel_types::AllocError::InvalidSize));
+
+            // Oversized (> KMALLOC_MAX_SIZE)
+            let over_res = try_kmalloc(KMALLOC_MAX_SIZE + 1);
+            assert_eq!(over_res, Err(kernel_types::AllocError::InvalidSize));
+        }
+    }
 }
+

@@ -1095,4 +1095,279 @@ mod tests {
         let invalid = SafePageFrame::new(core::ptr::null_mut(), 0);
         assert!(invalid.is_none());
     }
+
+    #[test]
+    fn test_alloc_error_variants() {
+        assert_eq!(AllocError::OutOfMemory, AllocError::OutOfMemory);
+        assert_ne!(AllocError::OutOfMemory, AllocError::InvalidSize);
+        assert_ne!(AllocError::InvalidOrder, AllocError::InvalidAlignment);
+    }
+
+    #[test]
+    fn test_netbuf_zero_copy_operations() {
+        let mut memory = [0u8; 256];
+        // 64 bytes headroom, 192 bytes payload/tailroom
+        // SAFETY: memory is valid stack slice of 256 bytes
+        let mut buf = unsafe {
+            NetBuf::from_raw_parts(memory.as_mut_ptr(), 256, 64).expect("valid netbuf")
+        };
+
+        assert_eq!(buf.len(), 0);
+        assert_eq!(buf.headroom(), 64);
+        assert_eq!(buf.tailroom(), 192);
+
+        // Put 100 bytes payload
+        {
+            let payload = buf.put(100).expect("payload fits in tailroom");
+            assert_eq!(payload.len(), 100);
+            payload[0] = 0xAA;
+            payload[99] = 0xBB;
+        }
+        assert_eq!(buf.len(), 100);
+        assert_eq!(buf.tailroom(), 92);
+
+        // Push 14 bytes Ethernet header in headroom
+        {
+            let eth = buf.push(14).expect("header fits in headroom");
+            assert_eq!(eth.len(), 14);
+            eth[0] = 0xFF;
+        }
+        assert_eq!(buf.len(), 114);
+        assert_eq!(buf.headroom(), 50);
+
+
+        // Pull (strip) Ethernet header
+        let stripped = buf.pull(14).expect("pull header");
+        assert_eq!(stripped.len(), 14);
+        assert_eq!(stripped[0], 0xFF);
+        assert_eq!(buf.len(), 100);
+        assert_eq!(buf.headroom(), 64);
+
+        // Zero-copy clone
+        let clone = buf.clone_zerocopy();
+        assert_eq!(clone.len(), 100);
+        assert_eq!(clone.data_slice()[0], 0xAA);
+        assert_eq!(clone.data_slice()[99], 0xBB);
+
+        // Bounds error checks
+        assert_eq!(buf.push(100), Err(AllocError::OutOfMemory));
+        assert_eq!(buf.put(100), Err(AllocError::OutOfMemory));
+        assert_eq!(buf.pull(200), Err(AllocError::InvalidSize));
+        assert_eq!(buf.trim(200), Err(AllocError::InvalidSize));
+    }
 }
+
+// ============================================================================
+// Kernel Fallible Allocation Errors
+// ============================================================================
+
+/// Kernel allocation failure conditions.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum AllocError {
+    /// Memory exhaustion in physical, slab, or virtual space.
+    OutOfMemory,
+    /// Memory alignment requirement could not be satisfied.
+    InvalidAlignment,
+    /// Requested order is outside supported limits.
+    InvalidOrder,
+    /// Allocation size is 0 or exceeds maximum allowable limit.
+    InvalidSize,
+    /// Subsystem allocator is not initialized.
+    NotInitialized,
+}
+
+// ============================================================================
+// Zero-Copy Network Packet Buffers (NetBuf)
+// ============================================================================
+
+/// A zero-copy packet buffer with bounded headroom, data payload, and tailroom.
+///
+/// Memory Layout:
+/// `[ Headroom | Data Payload (len) | Tailroom ]`
+/// `^head      ^data                ^tail     ^end`
+pub struct NetBuf {
+    head: *mut u8,
+    data: *mut u8,
+    tail: *mut u8,
+    end: *mut u8,
+    len: usize,
+    truesize: usize,
+    refcnt: core::sync::atomic::AtomicU32,
+}
+
+unsafe impl Send for NetBuf {}
+unsafe impl Sync for NetBuf {}
+
+impl NetBuf {
+    /// Construct a new NetBuf wrapping a raw memory block.
+    ///
+    /// # Safety
+    /// `buffer` must be a valid, writable memory region of `capacity` bytes.
+    #[inline]
+    pub unsafe fn from_raw_parts(buffer: *mut u8, capacity: usize, reserved_headroom: usize) -> Result<Self, AllocError> {
+        if buffer.is_null() {
+            return Err(AllocError::OutOfMemory);
+        }
+        if capacity == 0 || reserved_headroom > capacity {
+            return Err(AllocError::InvalidSize);
+        }
+
+        let head = buffer;
+        // SAFETY: reserved_headroom <= capacity
+        let data = unsafe { buffer.add(reserved_headroom) };
+        let tail = data;
+        // SAFETY: buffer + capacity is end of allocation
+        let end = unsafe { buffer.add(capacity) };
+
+        Ok(Self {
+            head,
+            data,
+            tail,
+            end,
+            len: 0,
+            truesize: capacity,
+            refcnt: core::sync::atomic::AtomicU32::new(1),
+        })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn headroom(&self) -> usize {
+        // SAFETY: data >= head
+        unsafe { self.data.offset_from(self.head) as usize }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn tailroom(&self) -> usize {
+        // SAFETY: end >= tail
+        unsafe { self.end.offset_from(self.tail) as usize }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn truesize(&self) -> usize {
+        self.truesize
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_ptr(&self) -> *const u8 {
+        self.data
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.data
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn data_slice(&self) -> &[u8] {
+        if self.len == 0 {
+            &[]
+        } else {
+            // SAFETY: data points to self.len valid readable bytes
+            unsafe { core::slice::from_raw_parts(self.data, self.len) }
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn data_slice_mut(&mut self) -> &mut [u8] {
+        if self.len == 0 {
+            &mut []
+        } else {
+            // SAFETY: data points to self.len valid writable bytes
+            unsafe { core::slice::from_raw_parts_mut(self.data, self.len) }
+        }
+    }
+
+    /// Extend the packet payload by `len` bytes at the tail.
+    #[inline]
+    pub fn put(&mut self, len: usize) -> Result<&mut [u8], AllocError> {
+        if len > self.tailroom() {
+            return Err(AllocError::OutOfMemory);
+        }
+        let old_tail = self.tail;
+        // SAFETY: Verified within tailroom
+        self.tail = unsafe { self.tail.add(len) };
+        self.len += len;
+        // SAFETY: old_tail points to newly allocated tail slice
+        Ok(unsafe { core::slice::from_raw_parts_mut(old_tail, len) })
+    }
+
+    /// Prepend `len` bytes of protocol header in the headroom.
+    #[inline]
+    pub fn push(&mut self, len: usize) -> Result<&mut [u8], AllocError> {
+        if len > self.headroom() {
+            return Err(AllocError::OutOfMemory);
+        }
+        // SAFETY: Verified within headroom
+        self.data = unsafe { self.data.sub(len) };
+        self.len += len;
+        // SAFETY: self.data points to newly pushed header slice
+        Ok(unsafe { core::slice::from_raw_parts_mut(self.data, len) })
+    }
+
+    /// Strip `len` bytes of protocol header from the start of the payload.
+    #[inline]
+    pub fn pull(&mut self, len: usize) -> Result<&[u8], AllocError> {
+        if len > self.len {
+            return Err(AllocError::InvalidSize);
+        }
+        let old_data = self.data;
+        // SAFETY: len <= self.len, remains within buffer bounds
+        self.data = unsafe { self.data.add(len) };
+        self.len -= len;
+        // SAFETY: old_data points to stripped slice
+        Ok(unsafe { core::slice::from_raw_parts(old_data, len) })
+    }
+
+    /// Truncate packet payload to `new_len` bytes.
+    #[inline]
+    pub fn trim(&mut self, new_len: usize) -> Result<(), AllocError> {
+        if new_len > self.len {
+            return Err(AllocError::InvalidSize);
+        }
+        // SAFETY: new_len <= self.len
+        self.tail = unsafe { self.data.add(new_len) };
+        self.len = new_len;
+        Ok(())
+    }
+
+    /// Increment reference count for zero-copy sharing across layers.
+    #[inline]
+    pub fn clone_zerocopy(&self) -> Self {
+        self.refcnt.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        Self {
+            head: self.head,
+            data: self.data,
+            tail: self.tail,
+            end: self.end,
+            len: self.len,
+            truesize: self.truesize,
+            refcnt: core::sync::atomic::AtomicU32::new(self.refcnt.load(core::sync::atomic::Ordering::Relaxed)),
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn ref_count(&self) -> u32 {
+        self.refcnt.load(core::sync::atomic::Ordering::Relaxed)
+    }
+}
+
