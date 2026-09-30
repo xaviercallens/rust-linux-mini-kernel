@@ -3,6 +3,22 @@
 #![allow(warnings)]
 #![allow(non_camel_case_types)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::ptr;
 use kernel_types::*;
 
@@ -61,19 +77,19 @@ pub struct ip6_icmp_timeexceed { pub unused: __be32 }
 pub struct ip6_icmp_unreach { pub unused: __be32 }
 
 /// Pointer to the UDP disconnect function.
-pub static mut __UDP_DISCONNECT: *mut core::ffi::c_void = core::ptr::null_mut();
+pub static __UDP_DISCONNECT: SyncWrapper<*mut core::ffi::c_void> = SyncWrapper::new(core::ptr::null_mut());
 
 /// Pointer to the ICMPv6 error conversion function.
-pub static mut ICMPV6_ERR_CONVERT: *mut core::ffi::c_void = core::ptr::null_mut();
+pub static ICMPV6_ERR_CONVERT: SyncWrapper<*mut core::ffi::c_void> = SyncWrapper::new(core::ptr::null_mut());
 
 /// Pointer to the IPv6 sockraw operations.
-pub static mut INET6_SOCKRAW_OPS: *mut core::ffi::c_void = core::ptr::null_mut();
+pub static INET6_SOCKRAW_OPS: SyncWrapper<*mut core::ffi::c_void> = SyncWrapper::new(core::ptr::null_mut());
 
 /// Pointer to the IPv6 datagram connect function for v6 only.
-pub static mut IP6_DATAGRAM_CONNECT_V6_ONLY: *mut core::ffi::c_void = core::ptr::null_mut();
+pub static IP6_DATAGRAM_CONNECT_V6_ONLY: SyncWrapper<*mut core::ffi::c_void> = SyncWrapper::new(core::ptr::null_mut());
 
 /// Pointer to the IPv6 datagram receive common control function.
-pub static mut IP6_DATAGRAM_RECV_COMMON_CTL: *mut core::ffi::c_void = core::ptr::null_mut();
+pub static IP6_DATAGRAM_RECV_COMMON_CTL: SyncWrapper<*mut core::ffi::c_void> = SyncWrapper::new(core::ptr::null_mut());
 
 extern "C" {
     pub fn ip6_icmp_send(

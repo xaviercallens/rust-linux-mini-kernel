@@ -14,6 +14,22 @@
 #![allow(non_snake_case)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe, non_upper_case_globals)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::{ptr, ffi::{c_int, c_uint}};
 use kernel_types::*;
 
@@ -73,11 +89,11 @@ pub struct NetOffloadCallbacks {
 pub struct PacketOffload { pub type_: c_int, pub callbacks: NetOffloadCallbacks }
 
 // Static variables
-pub static mut __UDP_DISCONNECT: *mut c_void = ptr::null_mut();
-pub static mut ICMPV6_ERR_CONVERT: *mut c_void = ptr::null_mut();
-pub static mut INET6_SOCKRAW_OPS: *mut c_void = ptr::null_mut();
-pub static mut IP6_DATAGRAM_CONNECT_V6_ONLY: *mut c_void = ptr::null_mut();
-pub static mut IP6_DATAGRAM_RECV_COMMON_CTL: *mut c_void = ptr::null_mut();
+pub static __UDP_DISCONNECT: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static ICMPV6_ERR_CONVERT: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static INET6_SOCKRAW_OPS: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static IP6_DATAGRAM_CONNECT_V6_ONLY: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+pub static IP6_DATAGRAM_RECV_COMMON_CTL: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 // FFI function declarations
 unsafe extern "C" {

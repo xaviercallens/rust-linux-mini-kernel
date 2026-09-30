@@ -5,6 +5,22 @@
 #![allow(dead_code)]
 #![allow(clippy::all)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::{ffi::{c_char, c_int, c_uint, c_void}, mem, ptr, sync::atomic::{AtomicU32, Ordering}};
 
 // Opaque kernel objects (FFI-safe)
@@ -126,19 +142,19 @@ extern "C" fn xfrm6_tunnel_net_init(_net: *mut net) -> c_int {
 extern "C" fn xfrm6_tunnel_net_exit(_net: *mut net) {}
 
 // Global variables
-static mut XFRM6_TUNNEL_NET_ID: c_int = 0;
-static mut XFRM6_TUNNEL_SPI_KMEM: *mut c_void = ptr::null_mut();
-static mut XFRM6_TUNNEL_SPI_LOCK: spinlock_t = spinlock_t { _private: 0 };
-static mut XFRM6_TUNNEL_NET_OPS: pernet_operations = pernet_operations {
+static XFRM6_TUNNEL_NET_ID: SyncWrapper<c_int> = SyncWrapper::new(0);
+static XFRM6_TUNNEL_SPI_KMEM: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+static XFRM6_TUNNEL_SPI_LOCK: SyncWrapper<spinlock_t> = SyncWrapper::new(spinlock_t { _private: 0 });
+static XFRM6_TUNNEL_NET_OPS: SyncWrapper<pernet_operations> = SyncWrapper::new(pernet_operations {
     init: xfrm6_tunnel_net_init,
     exit: xfrm6_tunnel_net_exit,
-    id: &raw mut XFRM6_TUNNEL_NET_ID,
+    id: XFRM6_TUNNEL_NET_ID.0.get(),
     size: mem::size_of::<xfrm6_tunnel_net>() as c_int,
-};
+});
 
 #[inline]
 unsafe fn xfrm6_tunnel_pernet(n: *mut net) -> *mut xfrm6_tunnel_net {
-    net_generic(n, XFRM6_TUNNEL_NET_ID) as *mut xfrm6_tunnel_net
+    net_generic(n, *XFRM6_TUNNEL_NET_ID.get_mut()) as *mut xfrm6_tunnel_net
 }
 
 #[unsafe(no_mangle)]
@@ -199,7 +215,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_alloc_spi(net: *mut net, saddr: *mut xfrm_
     let mut spi: u32 = 0;
 
     // SAFETY: Spinlock held during critical section
-    spin_lock_bh(&raw mut XFRM6_TUNNEL_SPI_LOCK);
+    spin_lock_bh(XFRM6_TUNNEL_SPI_LOCK.get_mut());
     {
         let xfrm6_tn = xfrm6_tunnel_pernet(net);
         let h = xfrm6_tunnel_spi_hash_byaddr(saddr);
@@ -224,7 +240,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_alloc_spi(net: *mut net, saddr: *mut xfrm_
             spi = __xfrm6_tunnel_alloc_spi(net, saddr);
         }
     }
-    spin_unlock_bh(&raw mut XFRM6_TUNNEL_SPI_LOCK);
+    spin_unlock_bh(XFRM6_TUNNEL_SPI_LOCK.get_mut());
 
     spi
 }
@@ -237,7 +253,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_alloc_spi(net: *mut net, saddr: *mut xfrm_
 #[no_mangle]
 pub unsafe extern "C" fn xfrm6_tunnel_free_spi(net: *mut net, saddr: *mut xfrm_address_t) {
     // SAFETY: Spinlock held during critical section
-    spin_lock_bh(&raw mut XFRM6_TUNNEL_SPI_LOCK);
+    spin_lock_bh(XFRM6_TUNNEL_SPI_LOCK.get_mut());
     {
         let xfrm6_tn = xfrm6_tunnel_pernet(net);
         let h = xfrm6_tunnel_spi_hash_byaddr(saddr);
@@ -266,7 +282,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_free_spi(net: *mut net, saddr: *mut xfrm_a
             node = (*node).next;
         }
     }
-    spin_unlock_bh(&raw mut XFRM6_TUNNEL_SPI_LOCK);
+    spin_unlock_bh(XFRM6_TUNNEL_SPI_LOCK.get_mut());
 }
 
 /// Check if SPI is already allocated
@@ -336,7 +352,7 @@ pub unsafe extern "C" fn __xfrm6_tunnel_alloc_spi(
         (*xfrm6_tn).spi = spi;
 
         // Allocate new SPI entry
-        let x6spi = kmem_cache_alloc(XFRM6_TUNNEL_SPI_KMEM, 0) as *mut xfrm6_tunnel_spi;
+        let x6spi = kmem_cache_alloc(*XFRM6_TUNNEL_SPI_KMEM.get_mut(), 0) as *mut xfrm6_tunnel_spi;
         if !x6spi.is_null() {
             ptr::copy_nonoverlapping(saddr, &mut (*x6spi).addr, mem::size_of::<xfrm_address_t>());
             (*x6spi).spi = spi;

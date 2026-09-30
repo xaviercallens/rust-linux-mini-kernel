@@ -1,7 +1,7 @@
 #![allow(clippy::all, clippy::pedantic)]
 #![cfg_attr(not(target_arch = "x86_64"), no_std)]
 
-//! TFTP connection tracking helper for Linux kernel
+//! (*TFTP.get_mut()) connection tracking helper for Linux kernel
 //!
 //! This is an FFI-compatible Rust translation of the Linux kernel C implementation.
 //! ABI compatibility is maintained for all exported symbols.
@@ -11,6 +11,22 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 #![allow(clippy::manual_c_str_literals)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
+
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
 
 use core::{ptr, ffi::{c_char, c_int, c_uint, c_void}};
 
@@ -79,8 +95,8 @@ static HELPER_NAME: &[u8] = b"tftp\0";
 
 // Module parameters
 
-static mut PORTS: [u16; 8] = [0; 8];
-static mut PORTS_C: c_uint = 0;
+static PORTS: SyncWrapper<[u16; 8]> = SyncWrapper::new([0; 8]);
+static PORTS_C: SyncWrapper<c_uint> = SyncWrapper::new(0);
 
 // Function pointer type for NAT hook
 pub type nf_nat_tftp_hook_t = extern "C" fn(
@@ -90,7 +106,7 @@ pub type nf_nat_tftp_hook_t = extern "C" fn(
 ) -> c_uint;
 
 #[unsafe(no_mangle)]
-pub static mut nf_nat_tftp_hook: Option<nf_nat_tftp_hook_t> = None;
+pub static nf_nat_tftp_hook: SyncWrapper<Option<nf_nat_tftp_hook_t>> = SyncWrapper::new(None);
 
 static TFTP_EXP_POLICY: nf_conntrack_expect_policy = nf_conntrack_expect_policy {
     max_expected: 1,
@@ -102,24 +118,24 @@ pub extern "C" fn nf_conntrack_tftp_init() -> c_int {
     let mut ret: c_int = 0;
 
     // Initialize default port if none specified
-    if unsafe { PORTS_C } == 0 {
+    if unsafe { (*PORTS_C.get_mut()) } == 0 {
         unsafe {
-            PORTS[0] = TFTP_PORT;
-            PORTS_C = 1;
+            (*PORTS.get_mut())[0] = TFTP_PORT;
+            (*PORTS_C.get_mut()) = 1;
         }
     }
 
     // Register helpers for both IPv4 and IPv6
-    for i in 0..unsafe { PORTS_C } {
+    for i in 0..unsafe { (*PORTS_C.get_mut()) } {
         // Initialize IPv4 helper
         unsafe {
             nf_ct_helper_init(
-                &mut TFTP[2 * i as usize],
+                &mut (*TFTP.get_mut())[2 * i as usize],
                 2, // AF_INET
                 17, // IPPROTO_UDP
                 HELPER_NAME.as_ptr() as *const c_char,
                 TFTP_PORT,
-                PORTS[i as usize],
+                (*PORTS.get_mut())[i as usize],
                 i as c_int,
                 &TFTP_EXP_POLICY,
                 0,
@@ -129,12 +145,12 @@ pub extern "C" fn nf_conntrack_tftp_init() -> c_int {
             );
 
             nf_ct_helper_init(
-                &mut TFTP[2 * i as usize + 1],
+                &mut (*TFTP.get_mut())[2 * i as usize + 1],
                 10, // AF_INET6
                 17, // IPPROTO_UDP
                 HELPER_NAME.as_ptr() as *const c_char,
                 TFTP_PORT,
-                PORTS[i as usize],
+                (*PORTS.get_mut())[i as usize],
                 i as c_int,
                 &TFTP_EXP_POLICY,
                 0,
@@ -146,7 +162,7 @@ pub extern "C" fn nf_conntrack_tftp_init() -> c_int {
     }
 
     // Register helpers
-    ret = unsafe { nf_conntrack_helpers_register(ptr::addr_of_mut!(TFTP).cast::<nf_conntrack_helper>(), 2 * PORTS_C as c_int) };
+    ret = unsafe { nf_conntrack_helpers_register(TFTP.get_mut().as_mut_ptr().cast::<nf_conntrack_helper>(), 2 * (*PORTS_C.get_mut()) as c_int) };
     if ret < 0 {
         unsafe { pr_err(b"failed to register helpers\0".as_ptr() as *const c_char) };
     }
@@ -156,7 +172,7 @@ pub extern "C" fn nf_conntrack_tftp_init() -> c_int {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn nf_conntrack_tftp_fini() {
-    unsafe { nf_conntrack_helpers_unregister(ptr::addr_of_mut!(TFTP).cast::<nf_conntrack_helper>(), 2 * PORTS_C as c_int) };
+    unsafe { nf_conntrack_helpers_unregister(TFTP.get_mut().as_mut_ptr().cast::<nf_conntrack_helper>(), 2 * (*PORTS_C.get_mut()) as c_int) };
 }
 
 #[unsafe(no_mangle)]
@@ -225,7 +241,7 @@ pub extern "C" fn tftp_help(
             unsafe { nf_ct_dump_tuple(&(*exp).tuple as *const nf_conntrack_tuple as *mut nf_conntrack_tuple) };
 
             // NAT hook
-            nf_nat_tftp = unsafe { nf_nat_tftp_hook };
+            nf_nat_tftp = unsafe { (*nf_nat_tftp_hook.get_mut()) };
             let has_nat = unsafe { ((*ct).status & IPS_NAT_MASK) != 0 };
             
             if let (Some(hook), true) = (nf_nat_tftp, has_nat) {
@@ -343,7 +359,7 @@ pub const TFTP_OPCODE_ERROR: u16 = 5;
 const THIS_MODULE: *mut c_void = ptr::null_mut();
 
 // Static storage for helpers
-static mut TFTP: [nf_conntrack_helper; 16] = unsafe { [core::mem::zeroed(); 16] };
+static TFTP: SyncWrapper<[nf_conntrack_helper; 16]> = SyncWrapper::new(unsafe { [core::mem::zeroed(); 16] });
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {

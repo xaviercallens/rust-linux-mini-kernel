@@ -15,6 +15,22 @@
 #![allow(dead_code)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::mem::ManuallyDrop;
 
@@ -73,10 +89,10 @@ unsafe extern "C" {
 
 // Exported symbol
 #[no_mangle]
-pub static mut NF_NAT_SNMP_HOOK: Option<NfNatSnmpHook> = None;
+pub static NF_NAT_SNMP_HOOK: SyncWrapper<Option<NfNatSnmpHook>> = SyncWrapper::new(None);
 
 // Internal static variables
-static mut TIMEOUT: c_uint = 30;
+static TIMEOUT: SyncWrapper<c_uint> = SyncWrapper::new(30);
 
 #[no_mangle]
 pub extern "C" fn snmp_conntrack_help(
@@ -95,10 +111,10 @@ pub extern "C" fn snmp_conntrack_help(
         );
     }
     unsafe {
-        nf_conntrack_broadcast_help(skb, ct, ctinfo, TIMEOUT);
+        nf_conntrack_broadcast_help(skb, ct, ctinfo, (*TIMEOUT.get_mut()));
 
-        // SAFETY: NF_NAT_SNMP_HOOK is a function pointer managed by the kernel
-        if let Some(nf_nat_snmp) = NF_NAT_SNMP_HOOK {
+        // SAFETY: (*NF_NAT_SNMP_HOOK.get_mut()) is a function pointer managed by the kernel
+        if let Some(nf_nat_snmp) = (*NF_NAT_SNMP_HOOK.get_mut()) {
             // Check NAT status flag
             if (*ct).status & IPS_NAT_MASK != 0 {
                 return nf_nat_snmp(skb, protoff, ct, ctinfo);
@@ -110,12 +126,12 @@ pub extern "C" fn snmp_conntrack_help(
 }
 
 // Static helper configuration
-static mut EXP_POLICY: NfConntrackExpectPolicy = NfConntrackExpectPolicy {
+static EXP_POLICY: SyncWrapper<NfConntrackExpectPolicy> = SyncWrapper::new(NfConntrackExpectPolicy {
     max_expected: 1,
     timeout: 0,
-};
+});
 
-static mut HELPER: NfConntrackHelper = NfConntrackHelper {
+static HELPER: SyncWrapper<NfConntrackHelper> = SyncWrapper::new(NfConntrackHelper {
     name: b"snmp\0".as_ptr() as *const c_char,
     tuple: NfConntrackTuple {
         src: NfConntrackTupleSrc {
@@ -130,19 +146,19 @@ static mut HELPER: NfConntrackHelper = NfConntrackHelper {
     },
     me: core::ptr::null_mut(),
     help: Some(snmp_conntrack_help),
-    expect_policy: unsafe { &mut EXP_POLICY },
-};
+    expect_policy: EXP_POLICY.0.get(),
+});
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nf_conntrack_snmp_init() -> c_int {
     // Set timeout in expect policy
-    EXP_POLICY.timeout = TIMEOUT;
+    (*EXP_POLICY.get_mut()).timeout = (*TIMEOUT.get_mut());
 
     // Register helper
     extern "C" {
         fn nf_conntrack_helper_register(helper: *mut NfConntrackHelper) -> c_int;
     }
-    nf_conntrack_helper_register(&mut HELPER)
+    nf_conntrack_helper_register(HELPER.get_mut())
 }
 
 #[no_mangle]
@@ -150,7 +166,7 @@ pub unsafe extern "C" fn nf_conntrack_snmp_fini() {
     extern "C" {
         fn nf_conntrack_helper_unregister(helper: *mut NfConntrackHelper);
     }
-    nf_conntrack_helper_unregister(&mut HELPER);
+    nf_conntrack_helper_unregister(HELPER.get_mut());
 }
 #[cfg(not(test))]
 #[panic_handler]

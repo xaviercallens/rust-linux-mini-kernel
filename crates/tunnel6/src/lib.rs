@@ -4,6 +4,22 @@
 #![allow(dead_code)]
 #![allow(clippy::all)]
 #![allow(unused_assignments)]
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const EINVAL: c_int = -22;
@@ -39,12 +55,12 @@ pub struct xfrm6_tunnel {
     pub next: *mut xfrm6_tunnel,
 }
 
-static mut TUNNEL6_HANDLERS: *mut xfrm6_tunnel = core::ptr::null_mut();
-static mut TUNNEL46_HANDLERS: *mut xfrm6_tunnel = core::ptr::null_mut();
-static mut TUNNELMPLS6_HANDLERS: *mut xfrm6_tunnel = core::ptr::null_mut();
+static TUNNEL6_HANDLERS: SyncWrapper<*mut xfrm6_tunnel> = SyncWrapper::new(core::ptr::null_mut());
+static TUNNEL46_HANDLERS: SyncWrapper<*mut xfrm6_tunnel> = SyncWrapper::new(core::ptr::null_mut());
+static TUNNELMPLS6_HANDLERS: SyncWrapper<*mut xfrm6_tunnel> = SyncWrapper::new(core::ptr::null_mut());
 
 // Mutex for synchronization - represented as a raw mutex handle
-static mut TUNNEL6_MUTEX: *mut c_void = core::ptr::null_mut();
+static TUNNEL6_MUTEX: SyncWrapper<*mut c_void> = SyncWrapper::new(core::ptr::null_mut());
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -107,17 +123,17 @@ pub unsafe extern "C" fn xfrm6_tunnel_register(handler: *mut xfrm6_tunnel, famil
     let _priority = (*handler).priority;
 
     // Lock the mutex before modifying the list
-    mutex_lock(TUNNEL6_MUTEX);
+    mutex_lock((*TUNNEL6_MUTEX.get_mut()));
 
     let mut ret = ENOENT;
     let priority = (*handler).priority;
 
     let mut pprev: *mut *mut xfrm6_tunnel = match family {
-        AF_INET6 => core::ptr::addr_of_mut!(TUNNEL6_HANDLERS),
-        AF_INET => core::ptr::addr_of_mut!(TUNNEL46_HANDLERS),
-        AF_MPLS => core::ptr::addr_of_mut!(TUNNELMPLS6_HANDLERS),
+        AF_INET6 => TUNNEL6_HANDLERS.get_mut(),
+        AF_INET => TUNNEL46_HANDLERS.get_mut(),
+        AF_MPLS => TUNNELMPLS6_HANDLERS.get_mut(),
         _ => {
-            mutex_unlock(TUNNEL6_MUTEX);
+            mutex_unlock((*TUNNEL6_MUTEX.get_mut()));
             return EINVAL;
         }
     };
@@ -130,7 +146,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_register(handler: *mut xfrm6_tunnel, famil
         }
         if current_priority == priority {
             // Priority already exists
-            mutex_unlock(TUNNEL6_MUTEX);
+            mutex_unlock((*TUNNEL6_MUTEX.get_mut()));
             return EEXIST;
         }
         pprev = &mut (*current).next;
@@ -141,7 +157,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_register(handler: *mut xfrm6_tunnel, famil
 
     ret = 0;
 
-    mutex_unlock(TUNNEL6_MUTEX);
+    mutex_unlock((*TUNNEL6_MUTEX.get_mut()));
     ret
 }
 
@@ -151,15 +167,15 @@ pub unsafe extern "C" fn xfrm6_tunnel_deregister(handler: *mut xfrm6_tunnel, fam
         return EINVAL;
     }
 
-    mutex_lock(TUNNEL6_MUTEX);
+    mutex_lock((*TUNNEL6_MUTEX.get_mut()));
 
     let mut ret = ENOENT;
     let mut pprev: *mut *mut xfrm6_tunnel = match family {
-        AF_INET6 => core::ptr::addr_of_mut!(TUNNEL6_HANDLERS),
-        AF_INET => core::ptr::addr_of_mut!(TUNNEL46_HANDLERS),
-        AF_MPLS => core::ptr::addr_of_mut!(TUNNELMPLS6_HANDLERS),
+        AF_INET6 => TUNNEL6_HANDLERS.get_mut(),
+        AF_INET => TUNNEL46_HANDLERS.get_mut(),
+        AF_MPLS => TUNNELMPLS6_HANDLERS.get_mut(),
         _ => {
-            mutex_unlock(TUNNEL6_MUTEX);
+            mutex_unlock((*TUNNEL6_MUTEX.get_mut()));
             return EINVAL;
         }
     };
@@ -175,7 +191,7 @@ pub unsafe extern "C" fn xfrm6_tunnel_deregister(handler: *mut xfrm6_tunnel, fam
         current = *pprev;
     }
 
-    mutex_unlock(TUNNEL6_MUTEX);
+    mutex_unlock((*TUNNEL6_MUTEX.get_mut()));
 
     // Synchronize with network
     synchronize_net();
@@ -198,7 +214,7 @@ pub unsafe extern "C" fn tunnelmpls6_rcv(skb: *mut sk_buff) -> c_int {
         return 0;
     }
 
-    let mut handler: *mut xfrm6_tunnel = TUNNELMPLS6_HANDLERS;
+    let mut handler: *mut xfrm6_tunnel = (*TUNNELMPLS6_HANDLERS.get_mut());
     while !handler.is_null() {
         if ((*handler).handler)(skb) == 0 {
             return 0;
@@ -219,7 +235,7 @@ pub unsafe extern "C" fn tunnel6_rcv(skb: *mut sk_buff) -> c_int {
         return 0;
     }
 
-    let mut handler: *mut xfrm6_tunnel = TUNNEL6_HANDLERS;
+    let mut handler: *mut xfrm6_tunnel = (*TUNNEL6_HANDLERS.get_mut());
     while !handler.is_null() {
         if ((*handler).handler)(skb) == 0 {
             return 0;
@@ -236,9 +252,9 @@ pub unsafe extern "C" fn tunnel6_rcv(skb: *mut sk_buff) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn tunnel6_rcv_cb(skb: *mut sk_buff, proto: u8, err: c_int) -> c_int {
     let head: *mut xfrm6_tunnel = if proto == IPPROTO_IPV6 as u8 {
-        TUNNEL6_HANDLERS
+        (*TUNNEL6_HANDLERS.get_mut())
     } else {
-        TUNNEL46_HANDLERS
+        (*TUNNEL46_HANDLERS.get_mut())
     };
 
     let mut handler: *mut xfrm6_tunnel = head;
@@ -263,7 +279,7 @@ pub unsafe extern "C" fn tunnel46_rcv(skb: *mut sk_buff) -> c_int {
         return 0;
     }
 
-    let mut handler: *mut xfrm6_tunnel = TUNNEL46_HANDLERS;
+    let mut handler: *mut xfrm6_tunnel = (*TUNNEL46_HANDLERS.get_mut());
     while !handler.is_null() {
         if ((*handler).handler)(skb) == 0 {
             return 0;
@@ -286,7 +302,7 @@ pub unsafe extern "C" fn tunnel6_err(
     offset: c_int,
     info: u32,
 ) -> c_int {
-    let mut handler: *mut xfrm6_tunnel = TUNNEL6_HANDLERS;
+    let mut handler: *mut xfrm6_tunnel = (*TUNNEL6_HANDLERS.get_mut());
     while !handler.is_null() {
         if let Some(err_handler) = (*handler).err_handler {
             if err_handler(skb, opt, type_, code, offset, info) == 0 {
@@ -309,7 +325,7 @@ pub unsafe extern "C" fn tunnel46_err(
     offset: c_int,
     info: u32,
 ) -> c_int {
-    let mut handler: *mut xfrm6_tunnel = TUNNEL46_HANDLERS;
+    let mut handler: *mut xfrm6_tunnel = (*TUNNEL46_HANDLERS.get_mut());
     while !handler.is_null() {
         if let Some(err_handler) = (*handler).err_handler {
             if err_handler(skb, opt, type_, code, offset, info) == 0 {
@@ -332,7 +348,7 @@ pub unsafe extern "C" fn tunnelmpls6_err(
     offset: c_int,
     info: u32,
 ) -> c_int {
-    let mut handler: *mut xfrm6_tunnel = TUNNELMPLS6_HANDLERS;
+    let mut handler: *mut xfrm6_tunnel = (*TUNNELMPLS6_HANDLERS.get_mut());
     while !handler.is_null() {
         if let Some(err_handler) = (*handler).err_handler {
             if err_handler(skb, opt, type_, code, offset, info) == 0 {
