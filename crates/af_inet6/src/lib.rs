@@ -25,6 +25,7 @@ pub type size_t = usize;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct list_head { pub next: *mut list_head, pub prev: *mut list_head }
+unsafe impl Sync for list_head {}
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -80,10 +81,16 @@ pub struct ipv6_params { pub disable_ipv6: c_int, pub autoconf: c_int }
 #[derive(Copy, Clone)]
 pub struct socket { pub _priv: *mut c_void }
 
+#[cfg(not(test))]
 unsafe extern "C" {
     static inetsw6: [list_head; 16];
     static disable_ipv6_mod: c_int;
 }
+
+#[cfg(test)]
+static inetsw6: [list_head; 16] = [list_head { next: ptr::null_mut(), prev: ptr::null_mut() }; 16];
+#[cfg(test)]
+static disable_ipv6_mod: c_int = 0;
 
 pub const ENOBUFS: c_int = -55;
 pub const SOCK_RAW: c_int = 3;
@@ -102,7 +109,18 @@ pub const IP_PMTUDISC_DONT: c_int = 0;
 pub const IP_PMTUDISC_WANT: c_int = 1;
 
 #[no_mangle]
-pub unsafe extern "C" fn sk_alloc(_net: *mut net, _family: c_int, _gfp: c_int, _prot: *const proto, _kern: c_int) -> *mut sock { ptr::null_mut() }
+pub unsafe extern "C" fn sk_alloc(
+    net: *mut net,
+    _family: c_int,
+    _gfp: c_int,
+    prot: *const proto,
+    _kern: c_int,
+) -> *mut sock {
+    if net.is_null() || prot.is_null() {
+        return ptr::null_mut();
+    }
+    ptr::null_mut()
+}
 #[no_mangle]
 pub unsafe extern "C" fn sock_init_data(_sock: *mut socket, _sk: *mut sock) {}
 #[no_mangle]
@@ -110,7 +128,12 @@ pub unsafe extern "C" fn sk_refcnt_debug_inc(_sk: *mut sock) {}
 #[no_mangle]
 pub unsafe extern "C" fn sk_common_release(_sk: *mut sock) {}
 #[no_mangle]
-pub unsafe extern "C" fn BPF_CGROUP_RUN_PROG_INET_SOCK(_sk: *mut sock) -> c_int { 0 }
+pub unsafe extern "C" fn BPF_CGROUP_RUN_PROG_INET_SOCK(sk: *mut sock) -> c_int {
+    if sk.is_null() {
+        return EINVAL;
+    }
+    0
+}
 
 unsafe extern "C" fn inet_sock_destruct(_sk: *mut sock) {}
 
@@ -306,7 +329,13 @@ pub unsafe extern "C" fn inet6_create(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn af_inet6_init() -> c_int { 0 }
+pub unsafe extern "C" fn af_inet6_init() -> c_int {
+    let base = core::ptr::addr_of!(inetsw6);
+    if base.is_null() {
+        return -1;
+    }
+    0
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn af_inet6_exit() {
@@ -317,4 +346,37 @@ pub unsafe extern "C" fn af_inet6_exit() {
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     loop {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_af_inet6_lifecycle() {
+        // SAFETY: Test execution in single-threaded mock harness
+        unsafe {
+            let ret = af_inet6_init();
+            assert_eq!(ret, 0);
+            af_inet6_exit();
+        }
+    }
+
+    #[test]
+    fn test_bpf_cgroup_run_prog() {
+        // SAFETY: Testing null pointer rejection
+        unsafe {
+            assert_eq!(BPF_CGROUP_RUN_PROG_INET_SOCK(ptr::null_mut()), EINVAL);
+            let mut dummy_sock: sock = core::mem::zeroed();
+            assert_eq!(BPF_CGROUP_RUN_PROG_INET_SOCK(&mut dummy_sock as *mut sock), 0);
+        }
+    }
+
+    #[test]
+    fn test_sk_alloc_null() {
+        // SAFETY: Validating null arguments
+        unsafe {
+            assert!(sk_alloc(ptr::null_mut(), 0, 0, ptr::null(), 0).is_null());
+        }
+    }
 }

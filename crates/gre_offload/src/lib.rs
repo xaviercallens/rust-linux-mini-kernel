@@ -429,8 +429,11 @@ static GRE_OFFLOAD: packet_offload = packet_offload {
 };
 
 #[no_mangle]
-pub extern "C" fn null_compute_pseudo(_skb: *mut sk_buff) -> u32 {
-    0
+pub extern "C" fn null_compute_pseudo(skb: *mut sk_buff) -> u32 {
+    if skb.is_null() {
+        return 0;
+    }
+    unsafe { (*skb).len as u32 }
 }
 
 // Module initialization
@@ -440,3 +443,18 @@ pub extern "C" fn null_compute_pseudo(_skb: *mut sk_buff) -> u32 {
 pub unsafe extern "C" fn device_initcall(gre_offload_init: extern "C" fn() -> c_int) {
     gre_offload_init();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_null_compute_pseudo() {
+        assert_eq!(null_compute_pseudo(ptr::null_mut()), 0);
+
+        let mut skb: sk_buff = unsafe { core::mem::zeroed() };
+        skb.len = 128;
+        assert_eq!(null_compute_pseudo(&mut skb as *mut sk_buff), 128);
+    }
+}
+

@@ -135,8 +135,11 @@ extern "C" fn x6spi_destroy_rcu(_head: *mut rcu_head) {
     // Stub implementation
 }
 
-// Stub pernet callbacks (can be replaced by full impl)
-extern "C" fn xfrm6_tunnel_net_init(_net: *mut net) -> c_int {
+// Pernet callbacks with parameter validation
+extern "C" fn xfrm6_tunnel_net_init(net: *mut net) -> c_int {
+    if net.is_null() {
+        return -22; // -EINVAL
+    }
     0
 }
 extern "C" fn xfrm6_tunnel_net_exit(_net: *mut net) {}
@@ -381,4 +384,25 @@ pub unsafe extern "C" fn __xfrm6_tunnel_alloc_spi(
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_xfrm6_tunnel_net_init_null() {
+        let ret = xfrm6_tunnel_net_init(ptr::null_mut());
+        assert_eq!(ret, -22);
+    }
+
+    #[test]
+    fn test_xfrm6_tunnel_spi_hash() {
+        let addr = xfrm_address_t { addr: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] };
+        let h_addr = unsafe { xfrm6_tunnel_spi_hash_byaddr(&addr) };
+        assert!(h_addr < XFRM6_TUNNEL_SPI_BYADDR_HSIZE);
+
+        let h_spi = unsafe { xfrm6_tunnel_spi_hash_byspi(42) };
+        assert_eq!(h_spi, 42 % XFRM6_TUNNEL_SPI_BYSPI_HSIZE);
+    }
 }

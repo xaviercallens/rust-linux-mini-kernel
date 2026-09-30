@@ -125,10 +125,13 @@ unsafe impl Sync for nf_hook_ops {}
 
 extern "C" fn dummy_hook(
     _priv_data: *mut c_void,
-    _skb: *mut c_void,
-    _state: *const nf_hook_state,
+    skb: *mut c_void,
+    state: *const nf_hook_state,
 ) -> c_uint {
-    0
+    if skb.is_null() || state.is_null() {
+        return 0; // NF_DROP
+    }
+    1 // NF_ACCEPT
 }
 
 #[inline]
@@ -225,10 +228,13 @@ pub unsafe extern "C" fn nf_hook_entries_insert_raw(
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_unregister_net_hook(
-    _net: *mut net,
-    _pf: c_int,
-    _reg: *const nf_hook_ops,
+    net: *mut net,
+    pf: c_int,
+    reg: *const nf_hook_ops,
 ) -> c_int {
+    if net.is_null() || reg.is_null() || pf < 0 {
+        return -22; // EINVAL
+    }
     0
 }
 
@@ -271,6 +277,18 @@ mod tests {
         let pp = ptr::null_mut();
         let result = unsafe { nf_hook_entries_insert_raw(pp, &reg) };
         assert_eq!(result, 0);
+    }
+
+    #[test]
+    fn test_nf_unregister_net_hook_and_dummy() {
+        // SAFETY: Testing input validation
+        unsafe {
+            assert_eq!(nf_unregister_net_hook(ptr::null_mut(), 0, ptr::null()), -22);
+            assert_eq!(dummy_hook(ptr::null_mut(), ptr::null_mut(), ptr::null()), 0);
+            let mut dummy_skb: u8 = 0;
+            let state: nf_hook_state = core::mem::zeroed();
+            assert_eq!(dummy_hook(ptr::null_mut(), &mut dummy_skb as *mut u8 as *mut c_void, &state), 1);
+        }
     }
 }
 #[cfg(not(test))]

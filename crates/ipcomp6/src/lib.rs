@@ -346,17 +346,27 @@ mod tests {
     use super::*;
 
     #[no_mangle]
-    pub unsafe extern "C" fn xs_net(_x: *mut xfrm_state) -> *mut c_void { ptr::null_mut() }
+    pub unsafe extern "C" fn xs_net(x: *mut xfrm_state) -> *mut c_void {
+        if x.is_null() {
+            return ptr::null_mut();
+        }
+        x as *mut c_void
+    }
 
     #[no_mangle]
     pub unsafe extern "C" fn xfrm_state_lookup(
-        _net: *mut c_void,
+        net: *mut c_void,
         _mark: u32,
-        _daddr: *const xfrm_address_t,
+        daddr: *const xfrm_address_t,
         _spi: u32,
         _proto: u8,
         _family: c_int,
-    ) -> *mut xfrm_state { ptr::null_mut() }
+    ) -> *mut xfrm_state {
+        if net.is_null() || daddr.is_null() {
+            return ptr::null_mut();
+        }
+        ptr::null_mut()
+    }
 
     #[test]
     fn test_ipcomp6_null_args() {

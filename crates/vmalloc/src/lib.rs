@@ -35,12 +35,14 @@ extern "C" {
 use self::tests::{alloc_pages, free_pages, page_size};
 
 pub static VMALLOC_INITIALIZED: AtomicBool = AtomicBool::new(false);
+pub static VMALLOC_LOCK: kernel_types::SpinLock<()> = kernel_types::SpinLock::new(());
 
 /// Module initialization
 #[no_mangle]
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn vmalloc_init() -> c_int {
+    let _guard = VMALLOC_LOCK.lock();
     VMALLOC_INITIALIZED.store(true, Ordering::Release);
     0
 }
@@ -50,6 +52,7 @@ pub unsafe extern "C" fn vmalloc_init() -> c_int {
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn vmalloc_exit() {
+    let _guard = VMALLOC_LOCK.lock();
     VMALLOC_INITIALIZED.store(false, Ordering::Release);
 }
 
@@ -83,6 +86,8 @@ pub fn try_vmalloc(size: usize) -> Result<core::ptr::NonNull<u8>, kernel_types::
     if order >= 11 {
         return Err(kernel_types::AllocError::InvalidOrder);
     }
+
+    let _guard = VMALLOC_LOCK.lock();
 
     let page_mem = unsafe { alloc_pages(order) };
     if page_mem.is_null() {
@@ -131,6 +136,8 @@ pub unsafe extern "C" fn vfree(addr: *mut c_void) {
     let header_size = core::mem::size_of::<VmallocArea>();
     let area_addr = addr as usize - header_size;
     let area = area_addr as *mut VmallocArea;
+
+    let _guard = VMALLOC_LOCK.lock();
 
     unsafe {
         // Validate magic header to protect against double free and alien pointers
@@ -277,5 +284,38 @@ mod tests {
     fn test_try_vmalloc_order_too_large() {
         let res = try_vmalloc(64 * 1024 * 1024); // Exceeds order 10 (4096 << 10 = 4MB)
         assert_eq!(res, Err(kernel_types::AllocError::InvalidOrder));
+    }
+
+    #[test]
+    fn test_vmalloc_smp_concurrency() {
+        use std::thread;
+        use std::vec::Vec;
+
+        let mut handles = Vec::new();
+        for t in 0..4 {
+            let handle = thread::spawn(move || {
+                for i in 0..50 {
+                    let size = 128 + ((t * 10 + i) % 512);
+                    unsafe {
+                        let ptr = vmalloc(size) as *mut u8;
+                        assert!(!ptr.is_null());
+                        // Write thread-specific pattern
+                        for b in 0..size {
+                            core::ptr::write(ptr.add(b), (t as u8).wrapping_add(b as u8));
+                        }
+                        // Verify pattern
+                        for b in 0..size {
+                            assert_eq!(core::ptr::read(ptr.add(b)), (t as u8).wrapping_add(b as u8));
+                        }
+                        vfree(ptr as *mut c_void);
+                    }
+                }
+            });
+            handles.push(handle);
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
     }
 }

@@ -353,11 +353,17 @@ pub unsafe extern "C" fn bpf_tcp_ca_init_member(t: *const BtfType, member: *cons
 
 extern "C" fn bpf_tcp_ca_unreg(_kdata: *mut c_void) {}
 
-extern "C" fn bpf_tcp_ca_check_member(_t: *const BtfType, _m: *const BtfMember) -> c_int {
+extern "C" fn bpf_tcp_ca_check_member(t: *const BtfType, m: *const BtfMember) -> c_int {
+    if t.is_null() || m.is_null() {
+        return EINVAL;
+    }
     0
 }
 
-extern "C" fn bpf_tcp_ca_init(_btf: *mut Btf) -> c_int {
+extern "C" fn bpf_tcp_ca_init(btf: *mut Btf) -> c_int {
+    if btf.is_null() {
+        return EINVAL;
+    }
     0
 }
 
@@ -413,9 +419,10 @@ pub static bpf_tcp_ca_verifier_ops: SyncWrapper<BpfVerifierOps> = SyncWrapper::n
 
 // Helper functions
 #[no_mangle]
-pub unsafe extern "C" fn btf_member_bit_offset(_t: *const BtfType, _member: *const BtfMember) -> c_int {
-    // Implementation would depend on BTF structure layout
-    // This is a placeholder for the actual implementation
+pub unsafe extern "C" fn btf_member_bit_offset(t: *const BtfType, member: *const BtfMember) -> c_int {
+    if t.is_null() || member.is_null() {
+        return EINVAL;
+    }
     0
 }
 
@@ -450,11 +457,16 @@ static BPF_TCP_SEND_ACK_PROTO: SyncWrapper<BpfFuncProto> = SyncWrapper::new(BpfF
 // Test cases (conditional compilation)
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn test_bpf_tcp_ca_init() {
-        // This would require a mock BTF structure to test
-        // For demonstration purposes, we'll just assert the function exists
-        assert!(true);
+    fn test_bpf_tcp_ca_init_and_check() {
+        assert_eq!(bpf_tcp_ca_init(ptr::null_mut()), EINVAL);
+        assert_eq!(bpf_tcp_ca_check_member(ptr::null(), ptr::null()), EINVAL);
+        // SAFETY: Testing null rejection in btf_member_bit_offset
+        unsafe {
+            assert_eq!(btf_member_bit_offset(ptr::null(), ptr::null()), EINVAL);
+        }
     }
 }
 #[cfg(not(test))]

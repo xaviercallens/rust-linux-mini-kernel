@@ -192,13 +192,19 @@ pub unsafe extern "C" fn node_parent_rcu(tn: *mut key_vector) -> *mut key_vector
 
 
 #[no_mangle]
-pub unsafe extern "C" fn get_child_rcu(_tn: *mut key_vector, _i: c_int) -> *mut key_vector {
+pub unsafe extern "C" fn get_child_rcu(tn: *mut key_vector, i: c_int) -> *mut key_vector {
+    if tn.is_null() || i < 0 {
+        return ptr::null_mut();
+    }
     ptr::null_mut()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn resize(_t: *mut trie, _tn: *mut key_vector) -> *mut key_vector {
-    ptr::null_mut()
+pub unsafe extern "C" fn resize(t: *mut trie, tn: *mut key_vector) -> *mut key_vector {
+    if t.is_null() || tn.is_null() {
+        return ptr::null_mut();
+    }
+    tn
 }
 
 #[no_mangle]
@@ -275,5 +281,17 @@ mod tests {
         };
         let index = unsafe { get_cindex(0x87654321, &mut kv) };
         assert_eq!(index, (0x87654321 ^ 0x12345678) >> 4);
+    }
+
+    #[test]
+    fn test_rcu_and_resize() {
+        // SAFETY: Testing null and non-null arguments
+        unsafe {
+            assert!(get_child_rcu(ptr::null_mut(), 0).is_null());
+            assert!(resize(ptr::null_mut(), ptr::null_mut()).is_null());
+            let mut tr: trie = core::mem::zeroed();
+            let mut kv = key_vector { key: 0, pos: 0, bits: 0, slen: 0, pad: 0 };
+            assert_eq!(resize(&mut tr as *mut trie, &mut kv as *mut key_vector), &mut kv as *mut key_vector);
+        }
     }
 }

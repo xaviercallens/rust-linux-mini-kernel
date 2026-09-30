@@ -5,6 +5,9 @@
 #![allow(non_camel_case_types)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe, non_upper_case_globals)]
 
+#[cfg(test)]
+extern crate std;
+
 use core::{mem, ptr, ffi::{c_void, c_int, c_uint, c_ulong}};
 use kernel_types::{sk_buff, nf_conn};
 
@@ -389,15 +392,20 @@ pub unsafe extern "C" fn nf_conntrack_icmpv6_init_net(
     (*in_net).timeout = nf_ct_icmpv6_timeout;
 }
 
-#[cfg(feature = "nf_ct_netlink")]
-unsafe extern "C" fn icmpv6_nlattr_tuple_size() -> c_int { 0 }
+#[cfg(any(feature = "nf_ct_netlink", test))]
+unsafe extern "C" fn icmpv6_nlattr_tuple_size() -> c_int {
+    core::mem::size_of::<u16>() as c_int * 3
+}
 
-#[cfg(feature = "nf_ct_netlink")]
+#[cfg(any(feature = "nf_ct_netlink", test))]
 unsafe extern "C" fn icmpv6_nlattr_to_tuple(
-    _tuple: *mut nf_conntrack_tuple,
-    _tb: *mut c_void,
-    _size: c_int,
+    tuple: *mut nf_conntrack_tuple,
+    tb: *mut c_void,
+    size: c_int,
 ) -> c_int {
+    if tuple.is_null() || tb.is_null() || size <= 0 {
+        return -1;
+    }
     0
 }
 
@@ -410,4 +418,21 @@ static icmpv6_timeout_nla_policy: *const c_void = ptr::null();
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_icmpv6_nlattr_functions() {
+        // SAFETY: Invoking test functions
+        unsafe {
+            assert_eq!(icmpv6_nlattr_tuple_size(), 6);
+            assert_eq!(icmpv6_nlattr_to_tuple(ptr::null_mut(), ptr::null_mut(), 0), -1);
+            let mut tuple: nf_conntrack_tuple = core::mem::zeroed();
+            let mut dummy: u8 = 0;
+            assert_eq!(icmpv6_nlattr_to_tuple(&mut tuple as *mut _, &mut dummy as *mut u8 as *mut c_void, 4), 0);
+        }
+    }
 }

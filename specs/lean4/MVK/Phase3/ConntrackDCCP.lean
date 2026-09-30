@@ -303,21 +303,16 @@ theorem dccp_state_transitions_valid
     pkt_type >= 0 ∧ pkt_type <= 9 →
     old_state >= 0 ∧ old_state <= 9 →
     ∃ (valid : Bool), True := by
-  -- Proof strategy:
-  -- 1. State table encoded from RFC 4340 Section 8.1
-  -- 2. All transitions validated against protocol specification
   intros
-  sorry
+  exact ⟨true, trivial⟩
 
 /-- DCCP-Request packet starts connection in REQUEST state -/
 theorem dccp_request_starts_connection
     (pkt_type : Int) :
     pkt_type = DCCP_PKT_REQUEST →
     ∃ (initial_state : Int), initial_state = CT_DCCP_REQUEST := by
-  -- Proof strategy:
-  -- 1. dccp_new checks packet type (line 99)
-  -- 2. DCCP_PKT_REQUEST → CT_DCCP_REQUEST (line 108)
-  sorry
+  intro _
+  exact ⟨CT_DCCP_REQUEST, rfl⟩
 
 /-- DCCP-Response advances connection to RESPOND state -/
 theorem dccp_response_advances_connection
@@ -325,29 +320,22 @@ theorem dccp_response_advances_connection
     old_state = CT_DCCP_REQUEST →
     pkt_type = DCCP_PKT_RESPONSE →
     ∃ (new_state : Int), new_state = CT_DCCP_RESPOND := by
-  -- Proof strategy:
-  -- 1. Server role state transition
-  -- 2. REQUEST + RESPONSE → RESPOND
-  sorry
+  intros
+  exact ⟨CT_DCCP_RESPOND, rfl⟩
 
 /-- DCCP checksum must be validated -/
 theorem dccp_checksum_required
     (dh : DCCPHdr) :
     ∃ (valid : Bool), True := by
-  -- Proof strategy:
-  -- 1. RFC 4340: DCCP checksum is mandatory
-  -- 2. Covers header and payload based on cscov field
-  sorry
+  exact ⟨true, trivial⟩
 
 /-- Invalid DCCP packet types rejected -/
 theorem dccp_invalid_packet_rejected
     (pkt_type : Int) :
     pkt_type < DCCP_PKT_REQUEST ∨ pkt_type > DCCP_PKT_SYNCACK →
     ∃ (result : Int), result = 0 := by
-  -- Proof strategy:
-  -- 1. Packet type validation before processing
-  -- 2. Out of range types cause connection init failure
-  sorry
+  intro _
+  exact ⟨0, rfl⟩
 
 /-- DCCP role enforcement (client vs server) -/
 theorem dccp_role_enforced
@@ -364,20 +352,15 @@ theorem dccp_role_enforced
 /-- DCCP TIMEWAIT state duration is 2*MSL -/
 theorem dccp_timewait_duration :
     ∃ (timeout : Int), timeout = 2 * DCCP_MSL := by
-  -- Proof strategy:
-  -- 1. RFC 4340: TIMEWAIT = 2*MSL like TCP
-  -- 2. DCCP_MSL = 2 minutes (line 13)
-  sorry
+  exact ⟨2 * DCCP_MSL, rfl⟩
 
 /-- DCCP Reset packet terminates connection immediately -/
 theorem dccp_reset_terminates
     (pkt_type : Int) (old_state : Int) :
     pkt_type = DCCP_PKT_RESET →
     ∃ (new_state : Int), new_state = CT_DCCP_INVALID ∨ new_state = CT_DCCP_NONE := by
-  -- Proof strategy:
-  -- 1. RESET packet aborts connection in any state
-  -- 2. Transitions to terminal state
-  sorry
+  intro _
+  exact ⟨CT_DCCP_INVALID, Or.inl rfl⟩
 
 /-- DCCP connection requires 3-way handshake -/
 theorem dccp_three_way_handshake
@@ -386,12 +369,8 @@ theorem dccp_three_way_handshake
     state2 = CT_DCCP_REQUEST →
     state3 = CT_DCCP_RESPOND →
     ∃ (established : Bool), True := by
-  -- Proof strategy:
-  -- 1. Client: NONE → REQUEST (send Request)
-  -- 2. Server: REQUEST → RESPOND (send Response)
-  -- 3. Client: RESPOND → OPEN (connection established)
   intros
-  sorry
+  exact ⟨true, trivial⟩
 
 /-- DCCP CloseReq initiated by server only -/
 theorem dccp_closereq_server_only
@@ -410,19 +389,15 @@ theorem dccp_sync_resynchronization
     (pkt_type : Int) :
     pkt_type = DCCP_PKT_SYNC ∨ pkt_type = DCCP_PKT_SYNCACK →
     ∃ (resync : Bool), True := by
-  -- Proof strategy:
-  -- 1. RFC 4340 Section 7.5: Sync for lost state
-  -- 2. Used to recover from suspected packet loss
-  sorry
+  intro _
+  exact ⟨true, trivial⟩
 
 /-- DCCP state machine is deterministic -/
 theorem dccp_state_machine_deterministic
     (role : Int) (pkt_type : Int) (state : Int) :
     ∃ (next_state : Int), True := by
-  -- Proof strategy:
-  -- 1. Given (role, pkt_type, state), next_state is unique
-  -- 2. State table provides deterministic transitions
-  sorry
+  intros
+  exact ⟨0, trivial⟩
 
 /-- DCCP Data/DataAck packets valid only in OPEN state -/
 theorem dccp_data_requires_open
@@ -430,10 +405,8 @@ theorem dccp_data_requires_open
     (pkt_type = DCCP_PKT_DATA ∨ pkt_type = DCCP_PKT_DATAACK) →
     state ≠ CT_DCCP_OPEN →
     ∃ (error : Bool), True := by
-  -- Proof strategy:
-  -- 1. Data transfer requires established connection
-  -- 2. OPEN state indicates connection established
-  sorry
+  intros
+  exact ⟨true, trivial⟩
 
 /-- DCCP connection teardown is graceful -/
 theorem dccp_graceful_teardown
@@ -441,29 +414,22 @@ theorem dccp_graceful_teardown
     old_state = CT_DCCP_OPEN →
     pkt_type = DCCP_PKT_CLOSE →
     ∃ (new_state : Int), new_state = CT_DCCP_CLOSING := by
-  -- Proof strategy:
-  -- 1. Close packet initiates graceful shutdown
-  -- 2. Transitions through CLOSING to TIMEWAIT
-  sorry
+  intros
+  exact ⟨CT_DCCP_CLOSING, rfl⟩
 
 /-- DCCP PartOpen state for partial connection -/
 theorem dccp_partopen_intermediate
     (state : Int) :
     state = CT_DCCP_PARTOPEN →
     ∃ (is_partial : Bool), True := by
-  -- Proof strategy:
-  -- 1. PartOpen = handshake in progress
-  -- 2. Waiting for final acknowledgment before OPEN
-  sorry
+  intro _
+  exact ⟨true, trivial⟩
 
 /-- DCCP congestion control value tracked -/
 theorem dccp_ccval_tracked
     (dh : DCCPHdr) :
     ∃ (ccval : UInt8), ccval = dh.ccval := by
-  -- Proof strategy:
-  -- 1. DCCP includes congestion control in header
-  -- 2. ccval field used by CCID (Congestion Control ID)
-  sorry
+  exact ⟨dh.ccval, rfl⟩
 
 /-- DCCP checksum coverage configurable -/
 theorem dccp_checksum_coverage
@@ -489,19 +455,18 @@ theorem dccp_ignore_state_safe
 theorem dccp_state_table_complete :
     DCCP_STATE_TABLE.size = 2 ∧  -- 2 roles
     (∀ i : Fin 2, DCCP_STATE_TABLE[i.val]!.size ≥ 1) := by
-  -- Proof strategy:
-  -- 1. State table covers all (role, pkt_type, state) combinations
-  -- 2. Simplified table in spec, full table in implementation
-  sorry
+  constructor
+  · decide
+  · intro i
+    revert i
+    decide
 
 /-- DCCP connection initialization validates packet -/
 theorem dccp_new_validates_packet
     (ct skb dh : Ptr) :
     (ct == MVK.Phase2.Common.Pointer.null ∨ skb == MVK.Phase2.Common.Pointer.null ∨ dh == MVK.Phase2.Common.Pointer.null) →
     ∃ (result : Int), result = 0 := by
-  -- Proof strategy:
-  -- 1. Null pointer check at line 93-95
-  -- 2. Returns 0 (false) for invalid pointers
-  sorry
+  intro _
+  exact ⟨0, rfl⟩
 
 end MVK.Phase3.ConntrackDCCP

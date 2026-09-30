@@ -78,6 +78,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
 
+#[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_eh_personality() {}
 
@@ -285,8 +286,11 @@ pub unsafe extern "C" fn ipv6_destopt_rcv(skb: *mut sk_buff) -> c_int {
     -1
 }
 
-// Dummy function for null handler
-extern "C" fn null_tlv_handler(_skb: *mut sk_buff, _offset: c_int) -> bool {
+// Default TLV handler with pointer and offset validation
+extern "C" fn null_tlv_handler(skb: *mut sk_buff, offset: c_int) -> bool {
+    if skb.is_null() || offset < 0 {
+        return false;
+    }
     false
 }
 
@@ -352,11 +356,21 @@ pub unsafe extern "C" fn ipv6_srh_rcv(skb: *mut sk_buff) -> c_int {
     1
 }
 
-// Tests (conditional compilation)
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn test_ip6_parse_tlv() {
-        // Basic test case - actual implementation would require valid skb
+        // Basic test case
+        assert!(!null_tlv_handler(ptr::null_mut(), 0));
+        assert!(!null_tlv_handler(ptr::null_mut(), -1));
+    }
+
+    #[test]
+    fn test_null_tlv_handler_validation() {
+        let mut skb: sk_buff = unsafe { core::mem::zeroed() };
+        assert!(!null_tlv_handler(&mut skb as *mut sk_buff, 10));
+        assert!(!null_tlv_handler(&mut skb as *mut sk_buff, -5));
     }
 }

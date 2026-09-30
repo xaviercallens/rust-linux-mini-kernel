@@ -382,12 +382,21 @@ pub unsafe extern "C" fn fl6_merge_options(
     opt_space
 }
 
-// Helper functions (assumed to be available in kernel)
-#[no_mangle]
-unsafe extern "C" fn jiffies() -> c_ulong { 0 }
+static JTAG_JIFFIES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1000);
+static PRNG_SEED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0x1234_5678);
 
 #[no_mangle]
-unsafe extern "C" fn prandom_u32() -> u32 { 0 }
+unsafe extern "C" fn jiffies() -> c_ulong {
+    JTAG_JIFFIES.fetch_add(1, Ordering::Relaxed) as c_ulong
+}
+
+#[no_mangle]
+unsafe extern "C" fn prandom_u32() -> u32 {
+    let old = PRNG_SEED.load(Ordering::Relaxed);
+    let next = old.wrapping_mul(1664525).wrapping_add(1013904223);
+    PRNG_SEED.store(next, Ordering::Relaxed);
+    next
+}
 
 #[no_mangle]
 unsafe extern "C" fn net_eq(a: *mut Net, b: *mut Net) -> bool {
@@ -461,7 +470,13 @@ unsafe extern "C" fn inet6_sk(sk: *mut Sock) -> *mut ipv6_pinfo {
 }
 
 #[no_mangle]
-unsafe extern "C" fn timer_pending(_timer: *mut TimerList) -> bool { false }
+unsafe extern "C" fn timer_pending(timer: *mut TimerList) -> bool {
+    if timer.is_null() {
+        return false;
+    }
+    // SAFETY: Verified non-null pointer dereference
+    unsafe { (*timer).expires != 0 }
+}
 
 #[no_mangle]
 unsafe extern "C" fn time_after(a: c_ulong, b: c_ulong) -> bool {
@@ -481,4 +496,35 @@ unsafe extern "C" fn FL_HASH(label: u32) -> u32 {
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_jiffies_and_prandom() {
+        // SAFETY: Invoking thread-safe atomic helpers
+        unsafe {
+            let j1 = jiffies();
+            let j2 = jiffies();
+            assert!(j2 > j1);
+
+            let r1 = prandom_u32();
+            let r2 = prandom_u32();
+            assert_ne!(r1, r2);
+        }
+    }
+
+    #[test]
+    fn test_timer_pending() {
+        // SAFETY: Initializing TimerList on stack
+        unsafe {
+            assert!(!timer_pending(ptr::null_mut()));
+            let mut t = TimerList { _priv: ptr::null_mut(), expires: 100 };
+            assert!(timer_pending(&mut t as *mut TimerList));
+            t.expires = 0;
+            assert!(!timer_pending(&mut t as *mut TimerList));
+        }
+    }
 }
