@@ -6,6 +6,22 @@
 #![allow(clashing_extern_declarations)]
 
 use core::{{ptr, slice}, ffi::{c_int, c_uint, c_ulong, c_void}};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const CONNCOUNT_SLOTS: usize = 256;
@@ -310,19 +326,19 @@ pub unsafe extern "C" fn nf_conncount_gc_list(
 }
 
 // Global variables
-static mut CONNCOUNT_RND: u32 = 0;
-static mut CONNCOUNT_RB_CACHEP: *mut c_void = ptr::null_mut();
-static mut CONNCOUNT_CONN_CACHEP: *mut c_void = ptr::null_mut();
+static CONNCOUNT_RND: SyncWrapper<u32> = SyncWrapper::new(0);
+static CONNCOUNT_RB_CACHEP: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
+static CONNCOUNT_CONN_CACHEP: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 // Helper functions for memory management
 #[no_mangle]
 pub unsafe extern "C" fn conncount_rb_cachep() -> *mut c_void {
-    CONNCOUNT_RB_CACHEP
+    *CONNCOUNT_RB_CACHEP.get_mut()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn conncount_conn_cachep() -> *mut c_void {
-    CONNCOUNT_CONN_CACHEP
+    *CONNCOUNT_CONN_CACHEP.get_mut()
 }
 
 // Tests (conditional compilation)

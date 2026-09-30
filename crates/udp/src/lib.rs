@@ -5,6 +5,22 @@
 #![allow(dead_code)]
 
 use core::{{mem, ptr}, ffi::c_int, panic::PanicInfo};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const EINVAL: c_int = -22;
@@ -45,10 +61,12 @@ pub struct udp_hslot { pub head: list_head }
 pub struct udp_table { pub mask: u32, pub hash2: *mut udp_hslot }
 
 // Global UDP table (stub)
-static mut UDP_TABLE: udp_table = udp_table {
+static UDP_TABLE: SyncWrapper<udp_table> = SyncWrapper::new(udp_table {
     mask: 0,
     hash2: ptr::null_mut(),
-};
+});
+static UDP6_EHASH_SECRET: SyncWrapper<u32> = SyncWrapper::new(0);
+static UDP_IPV6_HASH_SECRET: SyncWrapper<u32> = SyncWrapper::new(0);
 
 #[repr(C)]
 pub struct net { _priv: [u8; 0] }
@@ -58,6 +76,8 @@ pub struct sk_buff {
     pub dev: *mut c_void,
     pub protocol: u16,
     pub len: c_int,
+    pub head: *mut c_void,
+    pub data: *mut c_void,
     _priv: [u8; 0],
 }
 
@@ -177,11 +197,8 @@ pub unsafe extern "C" fn udp6_ehashfn(
     faddr: *const in6_addr,
     fport: u16,
 ) -> u32 {
-    static mut UDP6_EHASH_SECRET: u32 = 0;
-    static mut UDP_IPV6_HASH_SECRET: u32 = 0;
-
-    net_get_random_once(&raw mut UDP6_EHASH_SECRET, mem::size_of::<u32>());
-    net_get_random_once(&raw mut UDP_IPV6_HASH_SECRET, mem::size_of::<u32>());
+    net_get_random_once(UDP6_EHASH_SECRET.get_mut(), mem::size_of::<u32>());
+    net_get_random_once(UDP_IPV6_HASH_SECRET.get_mut(), mem::size_of::<u32>());
 
     let lhash = (*laddr).in6_u.u6_addr32[3];
     let fhash = ipv6_portaddr_hash(net, faddr, 0);
@@ -191,7 +208,7 @@ pub unsafe extern "C" fn udp6_ehashfn(
         lport,
         fhash,
         fport,
-        UDP_IPV6_HASH_SECRET.wrapping_add(net_hash_mix(net)),
+        (*UDP_IPV6_HASH_SECRET.get_mut()).wrapping_add(net_hash_mix(net)),
     )
 }
 
@@ -315,7 +332,7 @@ pub unsafe extern "C" fn udp6_lookup_run_bpf(
     daddr: *const in6_addr,
     hnum: u16,
 ) -> *mut sock {
-    if !core::ptr::eq(udptable, &raw mut UDP_TABLE as *mut _) {
+    if !core::ptr::eq(udptable, UDP_TABLE.get_mut() as *mut _) {
         return ptr::null_mut();
     }
 
@@ -390,7 +407,7 @@ pub unsafe extern "C" fn udp6_lib_lookup_skb(
     dport: u16,
 ) -> *mut sock {
     let iph = ipv6_hdr(skb as *mut sk_buff);
-    __udp6_lib_lookup(dev_net((*skb).dev), &(*iph).saddr, sport, &(*iph).daddr, dport, inet6_iif(skb as *mut sk_buff), inet6_sdif(skb as *mut sk_buff), &raw mut UDP_TABLE as *mut _, ptr::null_mut())
+    __udp6_lib_lookup(dev_net((*skb).dev), &(*iph).saddr, sport, &(*iph).daddr, dport, inet6_iif(skb as *mut sk_buff), inet6_sdif(skb as *mut sk_buff), UDP_TABLE.get_mut() as *mut _, ptr::null_mut())
 }
 
 #[no_mangle]
@@ -402,7 +419,7 @@ pub unsafe extern "C" fn udp6_lib_lookup(
     dport: u16,
     dif: c_int,
 ) -> *mut sock {
-    let sk = __udp6_lib_lookup(net, saddr, sport, daddr, dport, dif, 0, &raw mut UDP_TABLE as *mut _, ptr::null_mut());
+    let sk = __udp6_lib_lookup(net, saddr, sport, daddr, dport, dif, 0, UDP_TABLE.get_mut() as *mut _, ptr::null_mut());
     if !sk.is_null() && refcount_inc_not_zero(&(*sk).sk_refcnt) != 0 {
         sk
     } else {

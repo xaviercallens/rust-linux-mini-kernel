@@ -6,6 +6,22 @@
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
 use core::{mem, ptr, ffi::{c_int, c_void}, ptr::null_mut};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const EHOSTUNREACH: c_int = -113; pub const ENODEV: c_int = -19;
@@ -254,13 +270,13 @@ pub unsafe extern "C" fn xfrm6_dst_ifdown(
 /// Initialize IPv6 policy module
 #[no_mangle]
 pub unsafe extern "C" fn xfrm6_policy_init() -> c_int {
-    xfrm_policy_register_afinfo(&xfrm6_policy_afinfo, 10 /* AF_INET6 */)
+    xfrm_policy_register_afinfo(xfrm6_policy_afinfo.get_mut() as *const _, 10 /* AF_INET6 */)
 }
 
 /// Cleanup IPv6 policy module
 #[no_mangle]
 pub unsafe extern "C" fn xfrm6_policy_fini() {
-    xfrm_policy_unregister_afinfo(&xfrm6_policy_afinfo);
+    xfrm_policy_unregister_afinfo(xfrm6_policy_afinfo.get_mut() as *const _);
 }
 
 // External functions (assumed to exist in C)
@@ -280,7 +296,7 @@ extern "C" {
 
 // Static data
 #[no_mangle]
-pub static mut xfrm6_dst_ops_template: dst_ops = dst_ops {
+pub static xfrm6_dst_ops_template: SyncWrapper<dst_ops> = SyncWrapper::new(dst_ops {
     family: 10, // AF_INET6
     update_pmtu: Some(xfrm6_update_pmtu as _),
     redirect: Some(xfrm6_redirect as _),
@@ -289,16 +305,16 @@ pub static mut xfrm6_dst_ops_template: dst_ops = dst_ops {
     ifdown: Some(xfrm6_dst_ifdown as _),
     local_out: Some(__ip6_local_out as _),
     gc_thresh: 32768,
-};
+});
 
 #[no_mangle]
-pub static mut xfrm6_policy_afinfo: xfrm_policy_afinfo = xfrm_policy_afinfo {
-    dst_ops: unsafe { &xfrm6_dst_ops_template },
+pub static xfrm6_policy_afinfo: SyncWrapper<xfrm_policy_afinfo> = SyncWrapper::new(xfrm_policy_afinfo {
+    dst_ops: xfrm6_dst_ops_template.0.get() as *const dst_ops,
     dst_lookup: Some(xfrm6_dst_lookup as _),
     get_saddr: Some(xfrm6_get_saddr as _),
     fill_dst: Some(xfrm6_fill_dst as _),
     blackhole_route: Some(ip6_blackhole_route as _),
-};
+});
 
 // External functions for dst_ops
 extern "C" {

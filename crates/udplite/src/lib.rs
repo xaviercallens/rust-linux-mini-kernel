@@ -3,6 +3,22 @@
 #![allow(non_camel_case_types)]
 #![allow(dead_code)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub type proto_ops = c_void;
@@ -113,7 +129,7 @@ pub const IPPROTO_UDPLITE: c_int = 136;
 
 /// UDPLite socket operations
 #[no_mangle]
-pub static mut udplite_proto_ops: udplite_ops = udplite_ops {
+pub static udplite_proto_ops: SyncWrapper<udplite_ops> = SyncWrapper::new(udplite_ops {
     proto: core::ptr::null_mut(),
     init: udplite_init_sock,
     connect: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
@@ -151,18 +167,18 @@ pub static mut udplite_proto_ops: udplite_ops = udplite_ops {
     sendmsg_locked: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
     sendpage_locked: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
     setsockopt_locked: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
-};
+});
 
 /// UDPLite protocol
 #[no_mangle]
-pub static mut udplite_protocol: udplite_protocol = udplite_protocol {
+pub static udplite_protocol: SyncWrapper<udplite_protocol> = SyncWrapper::new(udplite_protocol {
     handler: udplite_rcv,
     err_handler: udplite_err,
     no_policy: 1,
     netns_ok: 1,
     icmp_strict_tag_validation: 1,
     icmpv6_allow_any: 1,
-};
+});
 
 /// Initialize UDPLite socket
 #[no_mangle]

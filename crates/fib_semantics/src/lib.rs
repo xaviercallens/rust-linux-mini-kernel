@@ -6,6 +6,22 @@
 #![allow(clippy::all)]
 
 use core::{ffi::{c_int, c_void}, sync::atomic::{AtomicUsize, Ordering}};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const EINVAL: c_int = -22; pub const ENOMEM: c_int = -12; pub const ENOSYS: c_int = -38;
@@ -162,10 +178,10 @@ pub unsafe extern "C" fn fib_release_info(fi: *mut fib_info) {
 
 // Static variables
 static FIB_INFO_LOCK: AtomicUsize = AtomicUsize::new(0);
-static mut FIB_INFO_HASH: *mut c_void = core::ptr::null_mut();
-static mut FIB_INFO_LADDRHASH: *mut c_void = core::ptr::null_mut();
+static FIB_INFO_HASH: SyncWrapper<*mut c_void> = SyncWrapper::new(core::ptr::null_mut());
+static FIB_INFO_LADDRHASH: SyncWrapper<*mut c_void> = SyncWrapper::new(core::ptr::null_mut());
 static FIB_INFO_HASH_SIZE: AtomicUsize = AtomicUsize::new(0);
-static mut FIB_INFO_DEVHASH: [*mut c_void; 256] = [core::ptr::null_mut(); 256];
+static FIB_INFO_DEVHASH: SyncWrapper<[*mut c_void; 256]> = SyncWrapper::new([core::ptr::null_mut(); 256]);
 
 // Constants
 const DEVINDEX_HASHBITS: c_int = 8; const DEVINDEX_HASHSIZE: c_int = 1 << DEVINDEX_HASHBITS;
@@ -228,7 +244,7 @@ pub unsafe extern "C" fn fib_find_info_nh(net: *mut c_void, cfg: *mut c_void) ->
         (*(cfg as *mut fib_info)).fib_priority
     );
     let hash = fib_info_hashfn_result(hash);
-    let _head = FIB_INFO_HASH.offset(hash as isize);
+    let _head = (*FIB_INFO_HASH.get_mut()).offset(hash as isize);
 
     let mut fi: *mut fib_info = core::ptr::null_mut();
     // hlist_for_each_entry(fi, head, fib_hash)

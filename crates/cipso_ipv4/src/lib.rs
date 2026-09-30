@@ -6,6 +6,22 @@
 #![allow(clippy::unnecessary_cast)]
 
 use core::ptr;
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const CIPSO_V4_OPT_LEN_MAX: c_int = 40;
@@ -49,9 +65,9 @@ pub struct netlbl_lsm_secattr {
     type_: c_uint,
 }
 
-static mut CIPSO_V4_CACHE: *mut cipso_v4_map_cache_bkt = ptr::null_mut();
-static mut CIPSO_V4_CACHE_ENABLED: c_int = CIPSO_V4_CACHE_ENABLED_DEFAULT;
-static mut CIPSO_V4_CACHE_BUCKETSIZE: c_int = CIPSO_V4_CACHE_BUCKETS_SIZE_DEFAULT;
+static CIPSO_V4_CACHE: SyncWrapper<*mut cipso_v4_map_cache_bkt> = SyncWrapper::new(ptr::null_mut());
+static CIPSO_V4_CACHE_ENABLED: SyncWrapper<c_int> = SyncWrapper::new(CIPSO_V4_CACHE_ENABLED_DEFAULT);
+static CIPSO_V4_CACHE_BUCKETSIZE: SyncWrapper<c_int> = SyncWrapper::new(CIPSO_V4_CACHE_BUCKETS_SIZE_DEFAULT);
 
 unsafe extern "C" {
     fn netlbl_secattr_cache_free(cache: *mut c_void);
@@ -72,6 +88,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 #[unsafe(no_mangle)]
+#[cfg(not(test))]
 pub unsafe extern "C" fn rust_eh_personality() {}
 
 #[unsafe(no_mangle)]
@@ -129,18 +146,18 @@ pub unsafe extern "C" fn cipso_v4_cache_init() -> c_int {
         INIT_LIST_HEAD(&mut bucket.list as *mut _ as *mut c_void);
     }
 
-    CIPSO_V4_CACHE = cache;
+    *CIPSO_V4_CACHE.get_mut() = cache;
     0
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cipso_v4_cache_invalidate() {
-    if CIPSO_V4_CACHE.is_null() {
+    if (*CIPSO_V4_CACHE.get_mut()).is_null() {
         return;
     }
 
     let buckets = CIPSO_V4_CACHE_BUCKETS as usize;
-    let cache = CIPSO_V4_CACHE;
+    let cache = *CIPSO_V4_CACHE.get_mut();
 
     for i in 0..buckets {
         let bucket = &mut *cache.add(i);
@@ -155,9 +172,9 @@ pub unsafe extern "C" fn cipso_v4_cache_invalidate() {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cipso_v4_cache_free() {
-    if !CIPSO_V4_CACHE.is_null() {
-        kfree(CIPSO_V4_CACHE as *mut c_void);
-        CIPSO_V4_CACHE = ptr::null_mut();
+    if !(*CIPSO_V4_CACHE.get_mut()).is_null() {
+        kfree(*CIPSO_V4_CACHE.get_mut() as *mut c_void);
+        *CIPSO_V4_CACHE.get_mut() = ptr::null_mut();
     }
 }
 
@@ -171,11 +188,11 @@ pub unsafe extern "C" fn cipso_v4_cache_add(
     cipso_ptr: *const u8,
     secattr: *const netlbl_lsm_secattr,
 ) -> c_int {
-    if CIPSO_V4_CACHE.is_null() || cipso_ptr.is_null() || secattr.is_null() {
+    if (*CIPSO_V4_CACHE.get_mut()).is_null() || cipso_ptr.is_null() || secattr.is_null() {
         return 0;
     }
 
-    if CIPSO_V4_CACHE_ENABLED == 0 || CIPSO_V4_CACHE_BUCKETSIZE <= 0 {
+    if *CIPSO_V4_CACHE_ENABLED.get_mut() == 0 || *CIPSO_V4_CACHE_BUCKETSIZE.get_mut() <= 0 {
         return 0;
     }
 
@@ -218,7 +235,7 @@ pub unsafe extern "C" fn cipso_v4_cache_add(
     (*entry).activity = 0;
 
     let bkt = (*entry).hash & (CIPSO_V4_CACHE_BUCKETS - 1) as u32;
-    let cache = CIPSO_V4_CACHE as *mut cipso_v4_map_cache_bkt;
+    let cache = *CIPSO_V4_CACHE.get_mut() as *mut cipso_v4_map_cache_bkt;
     let bucket = &mut *cache.add(bkt as usize);
 
     // Acquire spinlock
@@ -227,7 +244,7 @@ pub unsafe extern "C" fn cipso_v4_cache_add(
     }
     spin_lock_bh(&mut bucket.lock as *mut _ as *mut c_void);
 
-    if bucket.size < CIPSO_V4_CACHE_BUCKETSIZE as c_uint {
+    if bucket.size < *CIPSO_V4_CACHE_BUCKETSIZE.get_mut() as c_uint {
         // Add to head
         extern "C" {
             fn list_add(new_entry: *mut c_void, head: *mut c_void);
@@ -267,15 +284,15 @@ pub unsafe extern "C" fn cipso_v4_cache_add(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cipso_v4_cache_get_enabled() -> c_int {
-    CIPSO_V4_CACHE_ENABLED
+    *CIPSO_V4_CACHE_ENABLED.get_mut()
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cipso_v4_cache_set_bucketsize(size: c_int) {
-    CIPSO_V4_CACHE_BUCKETSIZE = size;
+    *CIPSO_V4_CACHE_BUCKETSIZE.get_mut() = size;
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cipso_v4_cache_get_bucketsize() -> c_int {
-    CIPSO_V4_CACHE_BUCKETSIZE
+    *CIPSO_V4_CACHE_BUCKETSIZE.get_mut()
 }

@@ -15,6 +15,22 @@
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr;
 use core::sync::atomic::AtomicI32;
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const NF_LOGGER_NAME_LEN: usize = 64;
@@ -101,11 +117,11 @@ impl Mutex {
 }
 
 // Internal state
-static mut LOGGERS: [[*mut nf_logger; NF_LOG_TYPE_MAX]; NFPROTO_NUMPROTO] =
-    [[ptr::null_mut(); NF_LOG_TYPE_MAX]; NFPROTO_NUMPROTO];
+static LOGGERS: SyncWrapper<[[*mut nf_logger; NF_LOG_TYPE_MAX]; NFPROTO_NUMPROTO]> =
+    SyncWrapper::new([[ptr::null_mut(); NF_LOG_TYPE_MAX]; NFPROTO_NUMPROTO]);
 static NF_LOG_MUTEX: Mutex = Mutex::new();
-static mut EMERGENCY_PTR: *mut nf_log_buf = ptr::null_mut();
-static mut SYSCTL_NF_LOG_ALL_NETNS: c_int = 0;
+static EMERGENCY_PTR: SyncWrapper<*mut nf_log_buf> = SyncWrapper::new(ptr::null_mut());
+static SYSCTL_NF_LOG_ALL_NETNS: SyncWrapper<c_int> = SyncWrapper::new(0);
 
 #[inline]
 unsafe fn rcu_dereference<T>(p: *mut T) -> *mut T {
@@ -124,7 +140,7 @@ fn __find_logger(pf: u8, str_logger: *const c_char) -> *mut nf_logger {
 
     let mut i = 0usize;
     while i < NF_LOG_TYPE_MAX {
-        let logger = unsafe { rcu_dereference(LOGGERS[pf as usize][i]) };
+        let logger = unsafe { rcu_dereference((*LOGGERS.get_mut())[pf as usize][i]) };
         if !logger.is_null() {
             let mut matched = true;
             let mut j = 0usize;
@@ -227,7 +243,7 @@ pub unsafe extern "C" fn nf_log_register(pf: u8, logger: *mut nf_logger) -> c_in
 
     if pf == NFPROTO_UNSPEC {
         for i in 0..NFPROTO_NUMPROTO {
-            let existing = rcu_dereference(LOGGERS[i][(*logger).type_ as usize]);
+            let existing = rcu_dereference((*LOGGERS.get_mut())[i][(*logger).type_ as usize]);
             if !existing.is_null() {
                 ret = -EEXIST;
                 break;
@@ -237,18 +253,18 @@ pub unsafe extern "C" fn nf_log_register(pf: u8, logger: *mut nf_logger) -> c_in
         if ret == 0 {
             for i in 0..NFPROTO_NUMPROTO {
                 rcu_assign_pointer(
-                    &mut LOGGERS[i][(*logger).type_ as usize] as *mut *mut nf_logger,
+                    &mut (*LOGGERS.get_mut())[i][(*logger).type_ as usize] as *mut *mut nf_logger,
                     logger,
                 );
             }
         }
     } else {
-        let existing = rcu_dereference(LOGGERS[pf as usize][(*logger).type_ as usize]);
+        let existing = rcu_dereference((*LOGGERS.get_mut())[pf as usize][(*logger).type_ as usize]);
         if !existing.is_null() {
             ret = -EEXIST;
         } else {
             rcu_assign_pointer(
-                &mut LOGGERS[pf as usize][(*logger).type_ as usize] as *mut *mut nf_logger,
+                &mut (*LOGGERS.get_mut())[pf as usize][(*logger).type_ as usize] as *mut *mut nf_logger,
                 logger,
             );
         }
@@ -267,10 +283,10 @@ pub unsafe extern "C" fn nf_log_unregister(logger: *mut nf_logger) {
     NF_LOG_MUTEX.lock();
 
     for i in 0..NFPROTO_NUMPROTO {
-        let current_logger = rcu_dereference(LOGGERS[i][(*logger).type_ as usize]);
+        let current_logger = rcu_dereference((*LOGGERS.get_mut())[i][(*logger).type_ as usize]);
         if current_logger == logger {
             rcu_assign_pointer(
-                &mut LOGGERS[i][(*logger).type_ as usize] as *mut *mut nf_logger,
+                &mut (*LOGGERS.get_mut())[i][(*logger).type_ as usize] as *mut *mut nf_logger,
                 ptr::null_mut(),
             );
         }
@@ -299,6 +315,7 @@ mod tests {
                 name: [0; NF_LOGGER_NAME_LEN],
                 type_: 0,
                 me: ptr::null_mut(),
+                logfn: None,
             };
 
             // Register logger for PF_INET
