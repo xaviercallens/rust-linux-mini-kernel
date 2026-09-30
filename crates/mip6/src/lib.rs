@@ -129,7 +129,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 
 #[no_mangle]
 pub extern "C" fn calc_padlen(len: c_uint, n: c_uint) -> c_uint {
-    (n.wrapping_sub(len) + 16) & 0x7
+    n.wrapping_sub(len).wrapping_add(16) & 0x7
 }
 
 #[no_mangle]
@@ -289,7 +289,7 @@ pub extern "C" fn mip6_destopt_offset(
 
 // Exported xfrm_type for MIPv6 destination options
 #[no_mangle]
-pub static mut mip6_destopt_type: xfrm_type = xfrm_type {
+pub static mip6_destopt_type: xfrm_type = xfrm_type {
     description: b"MIP6DESTOPT\0".as_ptr() as *const c_char,
     owner: ptr::null(),
     proto: IPPROTO_DSTOPTS,
@@ -417,8 +417,8 @@ mod tests {
     #[test]
     fn test_padlen() {
         assert_eq!(calc_padlen(10, 16), 6);
-        assert_eq!(calc_padlen(16, 16), 16);
-        assert_eq!(calc_padlen(17, 16), 15);
+        assert_eq!(calc_padlen(16, 16), 0);
+        assert_eq!(calc_padlen(17, 16), 7);
     }
 
     #[test]

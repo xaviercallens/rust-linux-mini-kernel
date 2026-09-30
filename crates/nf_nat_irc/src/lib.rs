@@ -7,6 +7,22 @@
 #![allow(dead_code)]
 
 use core::ptr;
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const EBUSY: c_int = 16;
@@ -87,24 +103,24 @@ unsafe extern "C" {
 }
 
 static NAT_HELPER_NAME: &[u8] = b"irc\0";
-static mut NAT_HELPER_IRC: nf_conntrack_nat_helper = nf_conntrack_nat_helper {
+static NAT_HELPER_IRC: SyncWrapper<nf_conntrack_nat_helper> = SyncWrapper::new(nf_conntrack_nat_helper {
     name: NAT_HELPER_NAME.as_ptr() as *const c_char,
-};
-static mut NF_NAT_IRC_HOOK: *const c_void = ptr::null();
+});
+static NF_NAT_IRC_HOOK: SyncWrapper<*const c_void> = SyncWrapper::new(ptr::null());
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_nat_irc_init() -> c_int {
     let hook = help as *const c_void;
-    ptr::write_volatile(ptr::addr_of_mut!(NF_NAT_IRC_HOOK), hook);
+    *NF_NAT_IRC_HOOK.get_mut() = hook;
 
-    nf_nat_helper_register(ptr::addr_of_mut!(NAT_HELPER_IRC));
+    nf_nat_helper_register(unsafe { NAT_HELPER_IRC.get_mut() });
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_nat_irc_fini() {
-    nf_nat_helper_unregister(ptr::addr_of_mut!(NAT_HELPER_IRC));
-    ptr::write_volatile(ptr::addr_of_mut!(NF_NAT_IRC_HOOK), ptr::null());
+    nf_nat_helper_unregister(unsafe { NAT_HELPER_IRC.get_mut() });
+    *NF_NAT_IRC_HOOK.get_mut() = ptr::null();
     synchronize_rcu();
 }
 
@@ -298,7 +314,7 @@ mod tests {
     fn test_port_allocation() {
         // This would require actual kernel environment to test
         // For demonstration purposes, we just verify the function signature
-        assert_eq!(core::mem::size_of_val(&NAT_HELPER_IRC), 8);
+        assert_eq!(core::mem::size_of_val(unsafe { NAT_HELPER_IRC.get_mut() }), 8);
     }
 }
 #[cfg(not(test))]

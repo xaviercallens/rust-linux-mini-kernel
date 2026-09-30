@@ -7,6 +7,7 @@
 
 use core::panic::PanicInfo;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicPtr, Ordering};
 use kernel_types::*;
 
 pub type size_t = usize;
@@ -63,7 +64,7 @@ pub struct CacheManager {
     pub stats: CacheStatistics,
 }
 
-static mut GLOBAL_IDEV: *mut in_device = null_mut();
+static GLOBAL_IDEV: AtomicPtr<in_device> = AtomicPtr::new(null_mut());
 
 #[inline(always)]
 unsafe fn hlist_add_head(node: *mut hlist_node, head: *mut hlist_head) {
@@ -105,27 +106,26 @@ pub extern "C" fn devinet_init(idev: *mut in_device) -> c_int {
     unsafe {
         (*idev).ifa_list = null_mut();
         (*idev).refcnt = 1;
-        GLOBAL_IDEV = idev;
+        GLOBAL_IDEV.store(idev, Ordering::Release);
     }
     0
 }
 
 #[no_mangle]
 pub extern "C" fn devinet_cleanup() {
-    unsafe {
-        GLOBAL_IDEV = null_mut();
-    }
+    GLOBAL_IDEV.store(null_mut(), Ordering::Release);
 }
 
 #[no_mangle]
 pub extern "C" fn in_dev_get(dev: *mut net_device) -> *mut in_device {
+    let idev = GLOBAL_IDEV.load(Ordering::Acquire);
+    if idev.is_null() {
+        return null_mut();
+    }
     unsafe {
-        if GLOBAL_IDEV.is_null() {
-            return null_mut();
-        }
-        if (*GLOBAL_IDEV).dev == dev {
-            (*GLOBAL_IDEV).refcnt += 1;
-            GLOBAL_IDEV
+        if (*idev).dev == dev {
+            (*idev).refcnt += 1;
+            idev
         } else {
             null_mut()
         }

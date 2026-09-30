@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 use core::ffi::{c_char, c_void};
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 extern "C" {
     fn kmalloc(size: usize, flags: u32) -> *mut c_void;
@@ -123,7 +124,7 @@ pub struct nf_conntrack_expect {
     pub helper: *mut nf_conntrack_helper,
 }
 
-static mut NF_CT_TIMEOUT_LIST: *mut nf_conntrack_timeout = core::ptr::null_mut();
+static NF_CT_TIMEOUT_LIST: AtomicPtr<nf_conntrack_timeout> = AtomicPtr::new(core::ptr::null_mut());
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_ct_timeout_lookup(
@@ -174,16 +175,16 @@ pub unsafe extern "C" fn nf_ct_timeout_alloc(
     (*timeout_ptr).name = name;
     (*timeout_ptr).timeout = timeout;
     (*timeout_ptr).hook_mask = hook_mask;
-    (*timeout_ptr).next = NF_CT_TIMEOUT_LIST;
+    (*timeout_ptr).next = NF_CT_TIMEOUT_LIST.load(Ordering::SeqCst);
     (*timeout_ptr).use_ = 1;
-    NF_CT_TIMEOUT_LIST = timeout_ptr;
+    NF_CT_TIMEOUT_LIST.store(timeout_ptr, Ordering::SeqCst);
 
     timeout_ptr
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_ct_timeout_find(name: *const c_char) -> *mut nf_conntrack_timeout {
-    let mut cur = NF_CT_TIMEOUT_LIST;
+    let mut cur = NF_CT_TIMEOUT_LIST.load(Ordering::SeqCst);
 
     while !cur.is_null() {
         let a = core::ffi::CStr::from_ptr((*cur).name);
@@ -223,12 +224,12 @@ pub unsafe extern "C" fn nf_ct_timeout_put(timeout: *mut nf_conntrack_timeout) {
 #[no_mangle]
 pub unsafe extern "C" fn nf_ct_timeout_list_del(timeout: *mut nf_conntrack_timeout) {
     let mut prev: *mut nf_conntrack_timeout = core::ptr::null_mut();
-    let mut curr = NF_CT_TIMEOUT_LIST;
+    let mut curr = NF_CT_TIMEOUT_LIST.load(Ordering::SeqCst);
 
     while !curr.is_null() {
         if curr == timeout {
             if prev.is_null() {
-                NF_CT_TIMEOUT_LIST = (*curr).next;
+                NF_CT_TIMEOUT_LIST.store((*curr).next, Ordering::SeqCst);
             } else {
                 (*prev).next = (*curr).next;
             }
@@ -242,12 +243,12 @@ pub unsafe extern "C" fn nf_ct_timeout_list_del(timeout: *mut nf_conntrack_timeo
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_ct_timeout_init() {
-    NF_CT_TIMEOUT_LIST = core::ptr::null_mut();
+    NF_CT_TIMEOUT_LIST.store(core::ptr::null_mut(), Ordering::SeqCst);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_ct_timeout_cleanup() {
-    let mut timeout_ptr = NF_CT_TIMEOUT_LIST;
+    let mut timeout_ptr = NF_CT_TIMEOUT_LIST.load(Ordering::SeqCst);
 
     while !timeout_ptr.is_null() {
         let next = (*timeout_ptr).next;
@@ -255,7 +256,7 @@ pub unsafe extern "C" fn nf_ct_timeout_cleanup() {
         timeout_ptr = next;
     }
 
-    NF_CT_TIMEOUT_LIST = core::ptr::null_mut();
+    NF_CT_TIMEOUT_LIST.store(core::ptr::null_mut(), Ordering::SeqCst);
 }
 
 #[cfg(not(test))]

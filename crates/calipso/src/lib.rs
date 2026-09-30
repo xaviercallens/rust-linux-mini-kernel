@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 use core::ptr;
+use core::sync::atomic::{AtomicPtr, Ordering};
 use kernel_types::*;
 use core::ffi::c_void;
 
@@ -86,14 +87,14 @@ unsafe extern "C" {
 const GFP_KERNEL: c_uint = 0x10;
 
 #[no_mangle]
-pub static mut calipso_cache: *mut calipso_map_cache_bkt = ptr::null_mut();
+pub static calipso_cache: AtomicPtr<calipso_map_cache_bkt> = AtomicPtr::new(ptr::null_mut());
 
 #[no_mangle]
-pub static mut calipso_cache_bucketsize: c_uint = CALIPSO_CACHE_BUCKETS as c_uint;
+pub static calipso_cache_bucketsize: c_uint = CALIPSO_CACHE_BUCKETS as c_uint;
 
 #[no_mangle]
 pub unsafe extern "C" fn calipso_cache_enabled() -> c_int {
-    (!calipso_cache.is_null()) as c_int
+    (!calipso_cache.load(Ordering::Relaxed).is_null()) as c_int
 }
 
 #[cfg(not(test))]
@@ -143,6 +144,6 @@ pub unsafe extern "C" fn calipso_cache_init() -> c_int {
         (*cache).list.prev = &mut (*cache).list;
     }
 
-    calipso_cache = base;
+    calipso_cache.store(base, Ordering::Release);
     0
 }

@@ -85,7 +85,7 @@ pub struct erspan_base_hdr {
 
 pub const GREPROTO_MAX: usize = 256;
 
-static mut GRE_PROTO: [AtomicPtr<gre_protocol>; GREPROTO_MAX] =
+static GRE_PROTO: [AtomicPtr<gre_protocol>; GREPROTO_MAX] =
     [const { AtomicPtr::new(ptr::null_mut()) }; GREPROTO_MAX];
 
 unsafe extern "C" {

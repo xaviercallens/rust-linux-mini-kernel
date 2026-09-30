@@ -6,6 +6,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use core::{ptr, ffi::{c_int, c_void}};
+use core::sync::atomic::{AtomicI32, Ordering};
 
 pub const EINVAL: c_int = -22; pub const ENOMEM: c_int = -12; pub const ENOSYS: c_int = -38;
 
@@ -75,7 +76,7 @@ pub struct ip6gre_net {
 }
 
 // Static variables
-pub static mut IP6GRE_NET_ID: c_int = 0;
+pub static IP6GRE_NET_ID: AtomicI32 = AtomicI32::new(0);
 
 // External kernel functions
 extern "C" {
@@ -108,7 +109,7 @@ pub unsafe extern "C" fn ip6gre_tunnel_lookup(
     let _link = (*dev).ifindex;
     let h0 = HASH_ADDR(remote);
     let h1 = HASH_KEY(key);
-    let ign = net_generic(net, IP6GRE_NET_ID) as *mut ip6gre_net;
+    let ign = net_generic(net, IP6GRE_NET_ID.load(Ordering::Relaxed)) as *mut ip6gre_net;
     let dev_type = if gre_proto == htons(ETH_P_TEB) as u16 ||
                    gre_proto == htons(ETH_P_ERSPAN) as u16 ||
                    gre_proto == htons(ETH_P_ERSPAN2) as u16 {

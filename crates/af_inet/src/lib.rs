@@ -232,7 +232,22 @@ pub unsafe extern "C" fn htons(x: u16) -> u16 {
 #[no_mangle]
 pub unsafe extern "C" fn sk_refcnt_debug_inc(_sk: *mut sock_extended) {}
 
-static mut INETSW: [[list_head; 1]; 16] = [[list_head { next: ptr::null_mut(), prev: ptr::null_mut() }; 1]; 16];
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+static INETSW: SyncWrapper<[[list_head; 1]; 16]> = SyncWrapper::new([[list_head { next: ptr::null_mut(), prev: ptr::null_mut() }; 1]; 16]);
 
 #[no_mangle]
 pub unsafe extern "C" fn inet_sock_destruct(sk: *mut sock_extended) {
@@ -373,7 +388,9 @@ pub unsafe extern "C" fn inet_create(
     'lookup: loop {
     rcu_read_lock();
     let mut found = false;
-    let list_ptr = &mut INETSW[(*sock).type_field as usize][0] as *mut list_head;
+    // SAFETY: Protected by rcu_read_lock and single initialization phase
+    let inetsw_mut = unsafe { INETSW.get_mut() };
+    let list_ptr = &mut inetsw_mut[(*sock).type_field as usize][0] as *mut list_head;
     let mut list = list_ptr;
     while !found {
         if list.is_null() || (*list).next.is_null() || (*list).next == list {

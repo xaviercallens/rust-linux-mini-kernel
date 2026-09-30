@@ -15,8 +15,10 @@ use kernel_types::*;
 // Kernel constants from headers
 const NF_CT_EXT_TSTAMP: u32 = 0; // Actual value defined in kernel headers
 
+use core::sync::atomic::AtomicBool;
+
 // Module parameter
-static mut NF_CT_TSTAMP: bool = false;
+static NF_CT_TSTAMP: AtomicBool = AtomicBool::new(false);
 
 // Extension descriptor
 #[repr(C)]
@@ -35,7 +37,8 @@ static TSTAMP_EXTEND: nf_ct_ext_type = nf_ct_ext_type {
 // Opaque type from kernel headers
 #[repr(C)]
 struct NF_CONN_TSTAMP {
-    // Actual fields defined in kernel headers
+    start: u64,
+    stop: u64,
 }
 
 // External kernel functions

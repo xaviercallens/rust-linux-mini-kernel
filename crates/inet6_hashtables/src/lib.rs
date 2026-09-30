@@ -126,15 +126,8 @@ pub unsafe extern "C" fn inet6_ehashfn(
     faddr: *const in6_addr,
     fport: u16,
 ) -> u32 {
-    static mut INET6_EHASH_SECRET: u32 = 0;
-    static mut IPV6_HASH_SECRET: u32 = 0;
-
-    if INET6_EHASH_SECRET == 0 {
-        INET6_EHASH_SECRET = 0x1234_5678;
-    }
-    if IPV6_HASH_SECRET == 0 {
-        IPV6_HASH_SECRET = 0x8765_4321;
-    }
+    const INET6_EHASH_SECRET: u32 = 0x1234_5678;
+    const IPV6_HASH_SECRET: u32 = 0x8765_4321;
 
     let lhash = (*laddr).in6_u.u6_addr32[3];
     let fhash = ipv6_addr_jhash(faddr, IPV6_HASH_SECRET);
@@ -209,9 +202,11 @@ pub unsafe extern "C" fn __inet6_lookup_established(
     ptr::null_mut()
 }
 
+#[cfg(not(test))]
 #[no_mangle]
 pub extern "C" fn rust_eh_personality() {}
 
+#[cfg(not(test))]
 #[no_mangle]
 pub extern "C" fn _Unwind_Resume() -> ! {
     loop {}

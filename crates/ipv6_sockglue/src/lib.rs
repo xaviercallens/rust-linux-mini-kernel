@@ -89,8 +89,23 @@ unsafe extern "C" {
     fn ip6_mroute_setsockopt(sk: *mut c_void, optname: c_int, optval: *const c_void, optlen: c_int) -> c_int;
 }
 
-static mut IP6_RA_CHAIN_HEAD: *mut ip6_ra_chain = ptr::null_mut();
-static mut IP6_RA_LOCK: rwlock_t = rwlock_t { raw_lock: 0 };
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+static IP6_RA_CHAIN_HEAD: SyncWrapper<*mut ip6_ra_chain> = SyncWrapper::new(ptr::null_mut());
+static IP6_RA_LOCK: SyncWrapper<rwlock_t> = SyncWrapper::new(rwlock_t { raw_lock: 0 });
 
 // Function implementations
 
@@ -149,15 +164,18 @@ pub unsafe extern "C" fn ip6_ra_control(sk: *mut c_void, sel: c_int) -> c_int {
         ptr::null_mut()
     };
 
-    write_lock_bh((&raw mut IP6_RA_LOCK).cast::<c_void>());
+    // SAFETY: Access to global IP6_RA_LOCK and IP6_RA_CHAIN_HEAD is serialized via write_lock_bh.
+    let lock_ptr = unsafe { IP6_RA_LOCK.get_mut() as *mut rwlock_t as *mut c_void };
+    write_lock_bh(lock_ptr);
 
-    let mut rap: *mut *mut ip6_ra_chain = &raw mut IP6_RA_CHAIN_HEAD;
+    // SAFETY: Access protected by IP6_RA_LOCK
+    let mut rap: *mut *mut ip6_ra_chain = unsafe { IP6_RA_CHAIN_HEAD.get_mut() as *mut *mut ip6_ra_chain };
 
     while !(*rap).is_null() {
         let ra = *rap;
         if (*ra).sk == sk as *mut sock {
             if sel >= 0 {
-                write_unlock_bh((&raw mut IP6_RA_LOCK).cast::<c_void>());
+                write_unlock_bh(lock_ptr);
                 if !new_ra.is_null() {
                     kfree(new_ra.cast::<c_void>());
                 }
@@ -165,7 +183,7 @@ pub unsafe extern "C" fn ip6_ra_control(sk: *mut c_void, sel: c_int) -> c_int {
             }
 
             *rap = (*ra).next;
-            write_unlock_bh((&raw mut IP6_RA_LOCK).cast::<c_void>());
+            write_unlock_bh(lock_ptr);
             sock_put(sk as *mut sock);
             kfree(ra.cast::<c_void>());
             return 0;
@@ -174,14 +192,14 @@ pub unsafe extern "C" fn ip6_ra_control(sk: *mut c_void, sel: c_int) -> c_int {
     }
 
     if new_ra.is_null() {
-        write_unlock_bh((&raw mut IP6_RA_LOCK).cast::<c_void>());
+        write_unlock_bh(lock_ptr);
         return ENOBUFS;
     }
 
     (*new_ra).next = ptr::null_mut();
     *rap = new_ra;
     sock_hold(safe_sock.ptr);
-    write_unlock_bh((&raw mut IP6_RA_LOCK).cast::<c_void>());
+    write_unlock_bh(lock_ptr);
     ensures!(0 == 0, "ip6_ra_control: success");
     0
 }
@@ -313,6 +331,7 @@ mod tests {
         // Basic test - would require actual kernel environment
     }
 }
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}

@@ -83,8 +83,7 @@ pub unsafe extern "C" fn printk_init() -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn printk_exit() {}
 
-#[no_mangle]
-pub static mut PRINTK_INITIALIZED: bool = false;
+pub static PRINTK_INITIALIZED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {
@@ -322,12 +321,10 @@ mod tests {
     #[test]
     fn test_printk_initialized_flag() {
         // Test that the flag exists and can be accessed
-        unsafe {
-            let initial = PRINTK_INITIALIZED;
-            PRINTK_INITIALIZED = true;
-            assert!(PRINTK_INITIALIZED);
-            PRINTK_INITIALIZED = initial; // Restore
-        }
+        let initial = PRINTK_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst);
+        PRINTK_INITIALIZED.store(true, core::sync::atomic::Ordering::SeqCst);
+        assert!(PRINTK_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst));
+        PRINTK_INITIALIZED.store(initial, core::sync::atomic::Ordering::SeqCst); // Restore
     }
 
     // === Additional stress and edge case tests ===

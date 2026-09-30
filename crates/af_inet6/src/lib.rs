@@ -81,8 +81,8 @@ pub struct ipv6_params { pub disable_ipv6: c_int, pub autoconf: c_int }
 pub struct socket { pub _priv: *mut c_void }
 
 unsafe extern "C" {
-    static mut inetsw6: [list_head; 16];
-    static mut disable_ipv6_mod: c_int;
+    static inetsw6: [list_head; 16];
+    static disable_ipv6_mod: c_int;
 }
 
 pub const ENOBUFS: c_int = -55;
@@ -310,7 +310,7 @@ pub unsafe extern "C" fn af_inet6_init() -> c_int { 0 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn af_inet6_exit() {
-    let _ = core::ptr::addr_of_mut!(inetsw6);
+    let _ = core::ptr::addr_of!(inetsw6);
 }
 
 #[cfg(not(test))]

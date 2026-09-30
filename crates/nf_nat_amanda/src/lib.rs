@@ -16,6 +16,22 @@
 #![allow(dead_code)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const IP_CT_DIR_ORIGINAL: c_int = 0;
@@ -82,11 +98,11 @@ static AMANDA_NAME: &[u8; 7] = b"amanda\0";
 static ALL_PORTS_IN_USE: &[u8; 17] = b"all ports in use\0";
 static CANNOT_MANGLE_PACKET: &[u8; 21] = b"cannot mangle packet\0";
 
-static mut NAT_HELPER_AMANDA: nf_conntrack_nat_helper =
-    nf_ct_nat_helper_init(AMANDA_NAME.as_ptr());
+static NAT_HELPER_AMANDA: SyncWrapper<nf_conntrack_nat_helper> =
+    SyncWrapper::new(nf_ct_nat_helper_init(AMANDA_NAME.as_ptr()));
 
 #[unsafe(no_mangle)]
-static mut nf_nat_amanda_hook: Option<
+static nf_nat_amanda_hook: SyncWrapper<Option<
     unsafe extern "C" fn(
         skb: *mut sk_buff,
         ctinfo: c_uint,
@@ -95,7 +111,7 @@ static mut nf_nat_amanda_hook: Option<
         matchlen: c_uint,
         exp: *mut nf_conntrack_expect,
     ) -> c_uint,
-> = None;
+>> = SyncWrapper::new(None);
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn help(
@@ -193,18 +209,18 @@ pub unsafe extern "C" fn help(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nf_nat_amanda_fini() {
-    nf_nat_helper_unregister(&mut NAT_HELPER_AMANDA);
-    nf_nat_amanda_hook = None;
+    nf_nat_helper_unregister(NAT_HELPER_AMANDA.get_mut());
+    *nf_nat_amanda_hook.get_mut() = None;
     synchronize_rcu();
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nf_nat_amanda_init() {
     // SAFETY: This is a module init function, called once at load time
-    assert!(nf_nat_amanda_hook.is_none(), "Hook already initialized");
+    assert!((*nf_nat_amanda_hook.get_mut()).is_none(), "Hook already initialized");
 
-    nf_nat_helper_register(&mut NAT_HELPER_AMANDA);
-    nf_nat_amanda_hook = Some(help);
+    nf_nat_helper_register(NAT_HELPER_AMANDA.get_mut());
+    *nf_nat_amanda_hook.get_mut() = Some(help);
 }
 
 // Helper functions for byte order conversion

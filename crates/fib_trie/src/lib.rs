@@ -113,7 +113,7 @@ pub unsafe extern "C" fn fib_trie_insert(t: *mut trie, kv: *mut key_vector) -> c
 }
 
 #[no_mangle]
-pub static mut tnode_free_size: usize = 0;
+pub static tnode_free_size: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 #[inline(always)]
 unsafe fn tnode_from_kv(kv: *mut key_vector) -> *mut tnode {
@@ -261,7 +261,7 @@ mod tests {
             pad: 0,
         };
         let index = unsafe { get_index(0x87654321, &mut kv) };
-        assert_eq!(index, 0x87654321 ^ 0x12345678 >> 4);
+        assert_eq!(index, (0x87654321 ^ 0x12345678) >> 4);
     }
 
     #[test]
@@ -274,6 +274,6 @@ mod tests {
             pad: 0,
         };
         let index = unsafe { get_cindex(0x87654321, &mut kv) };
-        assert_eq!(index, 0x87654321 ^ 0x12345678 >> 4);
+        assert_eq!(index, (0x87654321 ^ 0x12345678) >> 4);
     }
 }

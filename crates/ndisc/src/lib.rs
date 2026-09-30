@@ -79,6 +79,8 @@ pub struct neigh_table {
     pub gc_thresh3: c_int,
 }
 
+unsafe impl Sync for neigh_table {}
+
 unsafe extern "C" {
     fn ipv6_eth_mc_map(addr: *const in6_addr, buf: *mut u8);
     fn ipv6_arcnet_mc_map(addr: *const in6_addr, buf: *mut u8);
@@ -164,7 +166,7 @@ pub unsafe extern "C" fn ndisc_mc_map(
 }
 
 #[unsafe(no_mangle)]
-pub static mut nd_tbl: neigh_table = neigh_table {
+pub static nd_tbl: neigh_table = neigh_table {
     family: 10,
     key_len: 16,
     protocol: 0x86dd,

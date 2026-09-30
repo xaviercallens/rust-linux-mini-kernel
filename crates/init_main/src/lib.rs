@@ -95,8 +95,7 @@ pub unsafe extern "C" fn init_main_init() -> c_int { 0 }
 #[no_mangle]
 pub unsafe extern "C" fn init_main_exit() {}
 
-#[no_mangle]
-pub static mut INIT_MAIN_INITIALIZED: bool = false;
+pub static INIT_MAIN_INITIALIZED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {
@@ -218,12 +217,10 @@ mod tests {
 
     #[test]
     fn test_init_main_initialized_flag() {
-        unsafe {
-            let initial = INIT_MAIN_INITIALIZED;
-            INIT_MAIN_INITIALIZED = true;
-            assert!(INIT_MAIN_INITIALIZED);
-            INIT_MAIN_INITIALIZED = initial;
-        }
+        let initial = INIT_MAIN_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst);
+        INIT_MAIN_INITIALIZED.store(true, core::sync::atomic::Ordering::SeqCst);
+        assert!(INIT_MAIN_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst));
+        INIT_MAIN_INITIALIZED.store(initial, core::sync::atomic::Ordering::SeqCst);
     }
 
     #[test]
@@ -349,20 +346,18 @@ mod tests {
 
     #[test]
     fn test_init_main_flag_toggle() {
-        unsafe {
-            let initial = INIT_MAIN_INITIALIZED;
+        let initial = INIT_MAIN_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst);
 
-            INIT_MAIN_INITIALIZED = false;
-            assert!(!INIT_MAIN_INITIALIZED);
+        INIT_MAIN_INITIALIZED.store(false, core::sync::atomic::Ordering::SeqCst);
+        assert!(!INIT_MAIN_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst));
 
-            INIT_MAIN_INITIALIZED = true;
-            assert!(INIT_MAIN_INITIALIZED);
+        INIT_MAIN_INITIALIZED.store(true, core::sync::atomic::Ordering::SeqCst);
+        assert!(INIT_MAIN_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst));
 
-            INIT_MAIN_INITIALIZED = false;
-            assert!(!INIT_MAIN_INITIALIZED);
+        INIT_MAIN_INITIALIZED.store(false, core::sync::atomic::Ordering::SeqCst);
+        assert!(!INIT_MAIN_INITIALIZED.load(core::sync::atomic::Ordering::SeqCst));
 
-            INIT_MAIN_INITIALIZED = initial;
-        }
+        INIT_MAIN_INITIALIZED.store(initial, core::sync::atomic::Ordering::SeqCst);
     }
 
     #[test]

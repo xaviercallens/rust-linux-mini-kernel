@@ -29,8 +29,11 @@ pub struct tcphdr {
     pub seq: u32,
 }
 
+struct SyncWrapper<T>(core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+
 static MSSTAB: [u16; 4] = [1280 - 60, 1480 - 60, 1500 - 60, 9000 - 60];
-static mut SYNCOKIE6_SECRET: [siphash_key_t; 2] = [siphash_key_t { key: [0; 2] }; 2];
+static SYNCOKIE6_SECRET: SyncWrapper<[siphash_key_t; 2]> = SyncWrapper(core::cell::UnsafeCell::new([siphash_key_t { key: [0; 2] }; 2]));
 
 #[inline]
 fn cookie_hash(
@@ -53,7 +56,7 @@ fn cookie_hash(
 
     unsafe {
         net_get_random_once(
-            core::ptr::addr_of_mut!(SYNCOKIE6_SECRET) as *mut c_void,
+            SYNCOKIE6_SECRET.0.get() as *mut c_void,
             mem::size_of::<[siphash_key_t; 2]>() as size_t,
         );
     }
@@ -64,7 +67,7 @@ fn cookie_hash(
         siphash(
             &combined as *const _ as *const c_void,
             size as size_t,
-            core::ptr::addr_of!(SYNCOKIE6_SECRET[c as usize]),
+            core::ptr::addr_of!((*SYNCOKIE6_SECRET.0.get())[c as usize]),
         )
     }
 }

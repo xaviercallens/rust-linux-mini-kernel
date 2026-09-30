@@ -15,6 +15,22 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::panic::PanicInfo;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub const IPPROTO_UDP: u8 = 17;
@@ -78,7 +94,7 @@ pub struct SearchPattern {
     pub ts: *mut ts_config,
 }
 
-static mut MASTER_TIMEOUT: c_uint = 300;
+static MASTER_TIMEOUT: SyncWrapper<c_uint> = SyncWrapper::new(300);
 
 static TS_ALGO: &[u8] = b"kmp\0";
 static HELPER_NAME: &[u8] = b"amanda\0";
@@ -86,7 +102,7 @@ static NAT_MOD_NAME: &[u8] = b"nf_nat_amanda\0";
 
 static NF_NAT_AMANDA_HOOK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
-static mut SEARCH: [SearchPattern; 6] = [
+static SEARCH: SyncWrapper<[SearchPattern; 6]> = SyncWrapper::new([
     SearchPattern {
         string: b"CONNECT ".as_ptr() as *const c_char,
         len: 8,
@@ -117,7 +133,7 @@ static mut SEARCH: [SearchPattern; 6] = [
         len: 6,
         ts: ptr::null_mut(),
     },
-];
+]);
 
 unsafe extern "C" {
     fn skb_find_text(skb: *mut c_void, from: c_uint, to: c_uint, ts: *mut ts_config) -> c_uint;
@@ -171,31 +187,31 @@ pub unsafe extern "C" fn amanda_help(
         return NF_ACCEPT;
     }
 
-    nf_ct_refresh(ct, skb, MASTER_TIMEOUT);
+    nf_ct_refresh(ct, skb, *MASTER_TIMEOUT.get_mut());
 
     let exp = nf_ct_expect_alloc(ct);
     if exp.is_null() {
         return NF_DROP;
     }
 
-    let start = skb_find_text(skb, dataoff, (*(skb as *mut sk_buff)).len, SEARCH[0].ts);
+    let start = skb_find_text(skb, dataoff, (*(skb as *mut sk_buff)).len, (*SEARCH.get_mut())[0].ts);
     if start == c_uint::MAX {
         return NF_ACCEPT;
     }
-    let start = start + dataoff + SEARCH[0].len as c_uint;
+    let start = start + dataoff + (*SEARCH.get_mut())[0].len as c_uint;
 
-    let stop = skb_find_text(skb, start, (*(skb as *mut sk_buff)).len, SEARCH[1].ts);
+    let stop = skb_find_text(skb, start, (*(skb as *mut sk_buff)).len, (*SEARCH.get_mut())[1].ts);
     if stop == c_uint::MAX {
         return NF_ACCEPT;
     }
     let stop = stop + start;
 
     for i in 2..=5 {
-        let off = skb_find_text(skb, start, stop, SEARCH[i].ts);
+        let off = skb_find_text(skb, start, stop, (*SEARCH.get_mut())[i].ts);
         if off == c_uint::MAX {
             continue;
         }
-        let off = off + start + SEARCH[i].len as c_uint;
+        let off = off + start + (*SEARCH.get_mut())[i].len as c_uint;
 
         let mut pbuf: [u8; 6] = [0; 6];
         let len = (stop - off).min((pbuf.len() - 1) as c_uint);

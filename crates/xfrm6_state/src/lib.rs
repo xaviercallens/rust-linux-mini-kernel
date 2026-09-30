@@ -48,22 +48,25 @@ extern "C" {
     fn xfrm6_local_error(skb: *mut c_void, addr: *mut sockaddr, x: *mut c_void) -> c_int;
 }
 
-static mut XFRM6_STATE_AFINFO: xfrm_state_afinfo = xfrm_state_afinfo {
+struct SyncWrapper<T>(core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+
+static XFRM6_STATE_AFINFO: SyncWrapper<xfrm_state_afinfo> = SyncWrapper(core::cell::UnsafeCell::new(xfrm_state_afinfo {
     family: AF_INET6,
     proto: IPPROTO_IPV6,
     output: xfrm6_output,
     transport_finish: xfrm6_transport_finish,
     local_error: xfrm6_local_error,
-};
+}));
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xfrm6_state_init() -> c_int {
-    unsafe { xfrm_state_register_afinfo(&raw mut XFRM6_STATE_AFINFO) }
+    unsafe { xfrm_state_register_afinfo(XFRM6_STATE_AFINFO.0.get()) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xfrm6_state_fini() {
-    unsafe { xfrm_state_unregister_afinfo(&raw mut XFRM6_STATE_AFINFO) }
+    unsafe { xfrm_state_unregister_afinfo(XFRM6_STATE_AFINFO.0.get()) }
 }
 
 #[cfg(not(test))]

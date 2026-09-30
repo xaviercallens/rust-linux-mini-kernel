@@ -315,13 +315,13 @@ extern "C" fn gue_encap_hlen_wrapper(e: *const ip_tunnel_encap) -> c_int {
 }
 
 // Static data
-static mut FOU_IP6TUN_OPS: ip6_tnl_encap_ops = ip6_tnl_encap_ops {
+static FOU_IP6TUN_OPS: ip6_tnl_encap_ops = ip6_tnl_encap_ops {
     encap_hlen: fou_encap_hlen_wrapper,
     build_header: fou6_build_header,
     err_handler: gue6_err,
 };
 
-static mut GUE_IP6TUN_OPS: ip6_tnl_encap_ops = ip6_tnl_encap_ops {
+static GUE_IP6TUN_OPS: ip6_tnl_encap_ops = ip6_tnl_encap_ops {
     encap_hlen: gue_encap_hlen_wrapper,
     build_header: gue6_build_header,
     err_handler: gue6_err,

@@ -2,6 +2,7 @@
 #![cfg_attr(not(test), no_std)]
 //! Platform setup (x86_64) - Rust Linux Mini Kernel
 
+use core::sync::atomic::{AtomicBool, Ordering};
 #[allow(non_camel_case_types)]
 type c_int = i32;
 
@@ -16,7 +17,7 @@ type c_int = i32;
 /// - Assumes x86_64 architecture
 #[no_mangle]
 pub unsafe extern "C" fn arch_setup_init() -> c_int {
-    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri), not(test)))]
     core::arch::asm!("cli", options(nomem, nostack));
     0
 }
@@ -30,7 +31,7 @@ pub unsafe extern "C" fn arch_setup_init() -> c_int {
 pub unsafe extern "C" fn arch_setup_exit() {}
 
 #[no_mangle]
-pub static mut ARCH_SETUP_INITIALIZED: bool = false;
+pub static ARCH_SETUP_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {
@@ -55,14 +56,12 @@ mod tests {
 
     #[test]
     fn test_arch_setup_initialized_flag() {
-        unsafe {
-            let initial = ARCH_SETUP_INITIALIZED;
-            ARCH_SETUP_INITIALIZED = true;
-            assert!(ARCH_SETUP_INITIALIZED);
-            ARCH_SETUP_INITIALIZED = false;
-            assert!(!ARCH_SETUP_INITIALIZED);
-            ARCH_SETUP_INITIALIZED = initial; // Restore
-        }
+        let initial = ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed);
+        ARCH_SETUP_INITIALIZED.store(true, Ordering::Relaxed);
+        assert!(ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed));
+        ARCH_SETUP_INITIALIZED.store(false, Ordering::Relaxed);
+        assert!(!ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed));
+        ARCH_SETUP_INITIALIZED.store(initial, Ordering::Relaxed); // Restore
     }
 
     #[test]
@@ -107,20 +106,18 @@ mod tests {
 
     #[test]
     fn test_arch_setup_flag_state_changes() {
-        unsafe {
-            let initial = ARCH_SETUP_INITIALIZED;
+        let initial = ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed);
 
-            ARCH_SETUP_INITIALIZED = true;
-            assert!(ARCH_SETUP_INITIALIZED);
+        ARCH_SETUP_INITIALIZED.store(true, Ordering::Relaxed);
+        assert!(ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed));
 
-            ARCH_SETUP_INITIALIZED = false;
-            assert!(!ARCH_SETUP_INITIALIZED);
+        ARCH_SETUP_INITIALIZED.store(false, Ordering::Relaxed);
+        assert!(!ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed));
 
-            ARCH_SETUP_INITIALIZED = true;
-            assert!(ARCH_SETUP_INITIALIZED);
+        ARCH_SETUP_INITIALIZED.store(true, Ordering::Relaxed);
+        assert!(ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed));
 
-            ARCH_SETUP_INITIALIZED = initial;
-        }
+        ARCH_SETUP_INITIALIZED.store(initial, Ordering::Relaxed);
     }
 
     #[test]
@@ -134,11 +131,9 @@ mod tests {
 
     #[test]
     fn test_arch_setup_flag_default() {
-        unsafe {
-            // Flag should start as false in most contexts
-            let val = ARCH_SETUP_INITIALIZED;
-            ARCH_SETUP_INITIALIZED = val; // Just verify we can access it
-        }
+        // Flag should start as false in most contexts
+        let val = ARCH_SETUP_INITIALIZED.load(Ordering::Relaxed);
+        ARCH_SETUP_INITIALIZED.store(val, Ordering::Relaxed); // Just verify we can access it
     }
 
     #[test]

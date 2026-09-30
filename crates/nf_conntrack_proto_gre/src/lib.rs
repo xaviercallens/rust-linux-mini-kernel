@@ -8,6 +8,22 @@
 #![allow(dead_code)]
 
 use core::{mem, ptr, ffi::{c_int, c_uint, c_void}};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 #[cfg(not(test))]
@@ -107,7 +123,7 @@ unsafe extern "C" {
 }
 
 // Module-level statics
-static mut KEYMAP_LOCK: c_int = 0; // Simplified spinlock representation
+static KEYMAP_LOCK: SyncWrapper<c_int> = SyncWrapper::new(0); // Simplified spinlock representation
 
 fn spin_lock_bh(lock: *mut c_int) {
     unsafe { *lock = 1 }
@@ -168,9 +184,9 @@ pub unsafe extern "C" fn nf_ct_gre_keymap_add(
         (*km).rcu.next = ptr::null_mut();
         (*km).rcu.func = None;
 
-        spin_lock_bh(&mut KEYMAP_LOCK);
+        spin_lock_bh(KEYMAP_LOCK.get_mut());
         list_add_tail(&mut (*net_gre).keymap_list, &mut (*km).list);
-        spin_unlock_bh(&mut KEYMAP_LOCK);
+        spin_unlock_bh(KEYMAP_LOCK.get_mut());
     }
 
     0
@@ -183,21 +199,21 @@ pub unsafe extern "C" fn nf_ct_gre_keymap_destroy(ct: *mut nf_conn) {
     }
 
     let ct_pptp_info = nfct_help_data(ct);
-    spin_lock_bh(&mut KEYMAP_LOCK);
+    spin_lock_bh(KEYMAP_LOCK.get_mut());
 
     for i in 0..IP_CT_DIR_MAX {
         let km = unsafe { (*ct_pptp_info).keymap[i] };
         if !km.is_null() {
             unsafe {
-                spin_lock_bh(core::ptr::addr_of_mut!(KEYMAP_LOCK));
+                spin_lock_bh(KEYMAP_LOCK.get_mut());
                 (*ct_pptp_info).keymap[i] = ptr::null_mut();
-                spin_unlock_bh(core::ptr::addr_of_mut!(KEYMAP_LOCK));
+                spin_unlock_bh(KEYMAP_LOCK.get_mut());
                 kfree(km as *mut c_void);
             }
         }
     }
 
-    spin_unlock_bh(&mut KEYMAP_LOCK);
+    spin_unlock_bh(KEYMAP_LOCK.get_mut());
 }
 
 #[no_mangle]
@@ -282,16 +298,16 @@ pub unsafe extern "C" fn nf_conntrack_gre_packet(
 }
 
 // Helper functions
+static GRE_NET: SyncWrapper<nf_gre_net> = SyncWrapper::new(nf_gre_net {
+    keymap_list: list_head {
+        next: ptr::null_mut(),
+        prev: ptr::null_mut(),
+    },
+    timeouts: [0; GRE_CT_MAX],
+});
+
 unsafe fn gre_pernet(_net: *mut c_void) -> *mut nf_gre_net {
-    // Simplified version - in real implementation this would access the net struct
-    static mut GRE_NET: nf_gre_net = nf_gre_net {
-        keymap_list: list_head {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-        },
-        timeouts: [0; GRE_CT_MAX],
-    };
-    ptr::addr_of_mut!(GRE_NET)
+    GRE_NET.get_mut() as *mut nf_gre_net
 }
 
 unsafe fn gre_keymap_lookup(net: *mut c_void, t: *mut nf_conntrack_tuple) -> u16 {

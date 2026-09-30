@@ -4,6 +4,22 @@
 #![allow(dead_code)]
 #![allow(clippy::all)]
 
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 use core::{ptr, sync::atomic::AtomicU32};
 
@@ -106,11 +122,10 @@ pub struct ipv6_net { pub devconf_all: *mut devconf6_config }
 const IN6_ADDR_HSIZE_SHIFT: u32 = 8; const IN6_ADDR_HSIZE: u32 = 1 << IN6_ADDR_HSIZE_SHIFT;
 
 #[no_mangle]
-pub static mut inet6_acaddr_lst: [hlist_head; IN6_ADDR_HSIZE as usize] =
-    [hlist_head { first: ptr::null_mut() }; IN6_ADDR_HSIZE as usize];
+pub static inet6_acaddr_lst: SyncWrapper<[hlist_head; IN6_ADDR_HSIZE as usize]> =
+    SyncWrapper::new([hlist_head { first: ptr::null_mut() }; IN6_ADDR_HSIZE as usize]);
 
 unsafe extern "C" {
-    static mut acaddr_hash_lock: spinlock_t;
 
     fn ipv6_addr_hash(addr: *const in6_addr) -> u32;
     fn net_hash_mix(netns: *mut net) -> u32;

@@ -18,6 +18,21 @@
 use core::ptr;
 use kernel_types::*;
 
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 pub const IP6_VTI_HASH_SIZE_SHIFT: c_int = 5;
 pub const IP6_VTI_HASH_SIZE: c_int = 1 << IP6_VTI_HASH_SIZE_SHIFT;
 pub const EINVAL: c_int = -22;
@@ -342,14 +357,14 @@ pub unsafe extern "C" fn vti6_tnl_create(_net: *mut c_void, _p: *mut ip6_tnl_par
     ptr::null_mut()
 }
 
-// Mocked global variables (using static mut since rtnl_link_ops contains raw pointers)
+// Global variables
 #[no_mangle]
-pub static mut vti6_link_ops: rtnl_link_ops = rtnl_link_ops {
+pub static vti6_link_ops: SyncWrapper<rtnl_link_ops> = SyncWrapper::new(rtnl_link_ops {
     list: ptr::null_mut(),
     kind: b"vti6\0".as_ptr() as *const c_char,
     maxtype: 0,
     policy: ptr::null(),
-};
+});
 
 // Test module
 #[cfg(test)]
@@ -360,7 +375,7 @@ mod tests {
     fn test_hash() {
         let a = in6_addr { in6_u: in6_addr_union { u6_addr8: [0; 16] } };
         let b = in6_addr { in6_u: in6_addr_union { u6_addr8: [1; 16] } };
-        let hash = unsafe { HASH(&a as *const _, &b as *const _);b as *const _) };
+        let hash = unsafe { HASH(&a as *const _, &b as *const _) };
         assert!(hash < IP6_VTI_HASH_SIZE as u32);
     }
 }

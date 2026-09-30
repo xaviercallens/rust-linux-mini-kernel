@@ -14,6 +14,22 @@
 
 use core::ffi::{c_int, c_uint};
 use core::ptr;
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub type size_t = usize;
@@ -93,7 +109,7 @@ const PATTERN_PORT: &[u8; 4] = b"PORT";
 const PATTERN_EPRT: &[u8; 4] = b"EPRT";
 
 // Function implementations
-static mut NF_FTP_LOCK: spinlock_t = spinlock_t { _priv: [] };
+static NF_FTP_LOCK: SyncWrapper<spinlock_t> = SyncWrapper::new(spinlock_t { _priv: [] });
 
 static PORTS: [__be16; 8] = [0; 8];
 static PORTS_C: c_uint = 0;
@@ -110,7 +126,7 @@ type nf_nat_ftp_hook_type = Option<extern "C" fn(
     exp: *mut nf_conntrack_expect,
 ) -> c_uint>;
 
-static mut NF_NAT_FTP_HOOK: nf_nat_ftp_hook_type = None;
+static NF_NAT_FTP_HOOK: SyncWrapper<nf_nat_ftp_hook_type> = SyncWrapper::new(None);
 
 #[no_mangle]
 pub unsafe extern "C" fn nf_nat_ftp_hook_fn(
@@ -250,7 +266,7 @@ pub unsafe extern "C" fn nf_conntrack_ftp_init() -> c_int {
     let _ = ptr::addr_of!(PORTS_C);
     let _ = ptr::addr_of!(LOOSE);
     let _ = ptr::addr_of!(SEARCH);
-    let _ = ptr::addr_of!(NF_FTP_LOCK);
-    let _ = ptr::addr_of!(NF_NAT_FTP_HOOK);
+    let _ = NF_FTP_LOCK.get_mut();
+    let _ = NF_NAT_FTP_HOOK.get_mut();
     0
 }

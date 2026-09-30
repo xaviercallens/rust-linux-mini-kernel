@@ -19,6 +19,22 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use core::sync::atomic::{AtomicUsize, Ordering};
+
+// SyncWrapper for safe global mutability
+#[repr(transparent)]
+pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+unsafe impl<T> Sync for SyncWrapper<T> {}
+impl<T> SyncWrapper<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+    #[inline(always)]
+    pub unsafe fn get_mut(&self) -> &mut T {
+        // SAFETY: The caller must guarantee exclusive access or single-threaded context.
+        unsafe { &mut *self.0.get() }
+    }
+}
+
 use kernel_types::*;
 
 pub type size_t = usize;
@@ -259,22 +275,22 @@ pub static IPV4_CONNTRACK_OPS: [nf_hook_ops; 4] = [
 
 // Socket option handlers
 #[no_mangle]
-pub static mut SO_GETORIGDST: nf_sockopt_ops = nf_sockopt_ops {
+pub static SO_GETORIGDST: SyncWrapper<nf_sockopt_ops> = SyncWrapper::new(nf_sockopt_ops {
     pf: PF_INET,
     get_optmin: SO_ORIGINAL_DST,
     get_optmax: SO_ORIGINAL_DST + 1,
     get: getorigdst,
     owner: core::ptr::null_mut(),
-};
+});
 
 #[no_mangle]
-pub static mut SO_GETORIGDST6: nf_sockopt_ops = nf_sockopt_ops {
+pub static SO_GETORIGDST6: SyncWrapper<nf_sockopt_ops> = SyncWrapper::new(nf_sockopt_ops {
     pf: NFPROTO_IPV6,
     get_optmin: IP6T_SO_ORIGINAL_DST,
     get_optmax: IP6T_SO_ORIGINAL_DST + 1,
     get: ipv6_getorigdst,
     owner: core::ptr::null_mut(),
-};
+});
 
 // Helper functions for connection tracking
 #[no_mangle]

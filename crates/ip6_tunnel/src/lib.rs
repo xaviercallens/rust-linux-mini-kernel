@@ -13,6 +13,7 @@
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
 use core::{ptr, ffi::{c_char, c_int, c_uint, c_void}, panic::PanicInfo};
+use core::sync::atomic::{AtomicI32, AtomicBool, Ordering};
 use kernel_types::*;
 
 type Net = c_void;
@@ -66,7 +67,7 @@ pub struct ip6_tnl_net {
     pub collect_md_tun: *mut ip6_tnl,
 }
 
-static mut IP6_TNL_NET_ID: c_int = 0;
+static IP6_TNL_NET_ID: AtomicI32 = AtomicI32::new(0);
 
 #[cfg(not(test))]
 #[panic_handler]
@@ -120,7 +121,7 @@ pub unsafe extern "C" fn ip6_tnl_lookup(
     }
 
     let _hash = HASH(remote, local);
-    let ip6n = net_generic(net, IP6_TNL_NET_ID);
+    let ip6n = net_generic(net, IP6_TNL_NET_ID.load(Ordering::Relaxed));
     let any = in6_addr {
         in6_u: in6_addr_union { u6_addr8: [0; 16] },
     };
@@ -284,7 +285,7 @@ unsafe fn net_generic(_net: *mut c_void, _id: c_int) -> *mut ip6_tnl_net {
 }
 
 // Module parameters
-static mut LOG_ECN_ERROR: bool = true;
+static LOG_ECN_ERROR: AtomicBool = AtomicBool::new(true);
 
 // Tests (conditional compilation)
 #[cfg(test)]
@@ -294,14 +295,14 @@ mod tests {
     #[test]
     fn test_hash() {
         let a = in6_addr {
-            in6_u: in6_addr_union { u6_addr8: [1; 16] },
+            in6_u: in6_addr_union { u6_addr8: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] },
         };
         let b = in6_addr {
-            in6_u: in6_addr_union { u6_addr8: [2; 16] },
+            in6_u: in6_addr_union { u6_addr8: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] },
         };
         unsafe {
             let h = HASH(&a, &b);
-            assert!(h != 0);
+            assert!(h < IP6_TUNNEL_HASH_SIZE as u32);
         }
     }
 }

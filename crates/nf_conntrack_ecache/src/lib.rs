@@ -22,8 +22,12 @@ pub const EINVAL: c_int = -22; pub const ENOMEM: c_int = -12; pub const EBUSY: c
 
 const NFCT_ECACHE_DESTROY_FAIL: u32 = 1; const NFCT_ECACHE_DESTROY_SENT: u32 = 2; const IPCT_DESTROY: u32 = 4;
 
+#[repr(C)]
+struct MutexPlaceholder([u8; 32]);
+unsafe impl Sync for MutexPlaceholder {}
+
 // Global mutex for ecache operations
-static mut NF_CT_ECACHE_MUTEX: c_void = unsafe { core::mem::zeroed() };
+static NF_CT_ECACHE_MUTEX: MutexPlaceholder = MutexPlaceholder([0; 32]);
 
 #[repr(u8)]
 enum retry_state {
@@ -343,17 +347,17 @@ pub unsafe extern "C" fn nf_conntrack_register_notifier(
     net: *mut c_void,
     new: *mut nf_ct_event_notifier,
 ) -> c_int {
-    mutex_lock(&raw const NF_CT_ECACHE_MUTEX);
+    mutex_lock(&NF_CT_ECACHE_MUTEX as *const _ as *const c_void);
 
     let net_typed = net as *mut netns_ct;
     let notify = rcu_dereference((*net_typed).ct.nf_conntrack_event_cb as *const c_void) as *mut nf_ct_event_notifier;
     if !notify.is_null() {
-        mutex_unlock(&raw const NF_CT_ECACHE_MUTEX);
+        mutex_unlock(&NF_CT_ECACHE_MUTEX as *const _ as *const c_void);
         return EBUSY;
     }
 
     rcu_assign_pointer((*net_typed).ct.nf_conntrack_event_cb as *mut c_void, new as *mut c_void);
-    mutex_unlock(&raw const NF_CT_ECACHE_MUTEX);
+    mutex_unlock(&NF_CT_ECACHE_MUTEX as *const _ as *const c_void);
     0
 }
 
@@ -363,14 +367,14 @@ pub unsafe extern "C" fn nf_conntrack_unregister_notifier(
     net: *mut c_void,
     new: *mut nf_ct_event_notifier,
 ) {
-    mutex_lock(&raw const NF_CT_ECACHE_MUTEX);
+    mutex_lock(&NF_CT_ECACHE_MUTEX as *const _ as *const c_void);
 
     let net_typed = net as *mut netns_ct;
     let notify = rcu_dereference((*net_typed).ct.nf_conntrack_event_cb as *const c_void) as *mut nf_ct_event_notifier;
     BUG_ON(if notify != new { 1 } else { 0 });
     rcu_init_pointer(&mut (*net_typed).ct.nf_conntrack_event_cb, ptr::null_mut());
 
-    mutex_unlock(&raw const NF_CT_ECACHE_MUTEX);
+    mutex_unlock(&NF_CT_ECACHE_MUTEX as *const _ as *const c_void);
     synchronize_rcu();
 }
 
