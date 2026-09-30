@@ -223,8 +223,11 @@ def valid_kmalloc_size (size : Nat) : Prop :=
 -- Common Theorems (Proof Skeletons)
 -- ============================================================================
 
--- Axiom: Valid order size bound
-axiom valid_order_size_bound : ∀ (order : Nat), order < 11 → 4096 * 2 ^ order ≤ 134217728
+-- Theorem: Valid order size bound (discharged by case exhaustion and arithmetic)
+theorem valid_order_size_bound : ∀ (order : Nat), order < 11 → 4096 * 2 ^ order ≤ 134217728 := by
+  intro order h
+  repeat (cases order with | zero => decide | succ order => ?_)
+  omega
 
 -- Theorem: Valid orders produce sizes within memory
 theorem valid_order_size_in_memory (order : Nat) :
@@ -236,16 +239,17 @@ theorem valid_order_size_in_memory (order : Nat) :
   apply valid_order_size_bound
   exact h_valid
 
--- Axiom: Page alignment implies proper boundaries
-axiom page_aligned_multiple_axiom : ∀ (addr : Address), page_aligned addr → ∃ (n : Nat), addr = n * PAGE_SIZE
-
 -- Theorem: Page alignment implies proper boundaries
 theorem page_aligned_multiple (addr : Address) :
   page_aligned addr →
   ∃ (n : Nat), addr = n * PAGE_SIZE := by
   intro h
-  apply page_aligned_multiple_axiom
-  exact h
+  unfold page_aligned aligned at h
+  refine ⟨addr / PAGE_SIZE, ?_⟩
+  have h_div := Nat.div_add_mod addr PAGE_SIZE
+  rw [h, Nat.add_zero] at h_div
+  rw [Nat.mul_comm]
+  exact h_div.symm
 
 -- Theorem: Disjoint regions don't overlap
 theorem disjoint_no_overlap (r1 r2 : MemoryRegion) :

@@ -382,10 +382,23 @@ theorem kmalloc_invalid_size_null (size : Nat) (state : SlabState)
   (size == 0 ∨ size > KMALLOC_MAX_SIZE) →
   kmalloc_spec size state = pure (ptr, state') →
   ptr = Pointer.null := by
-  intro h_invalid h_alloc
+  intro h_inv h_alloc
   unfold kmalloc_spec at h_alloc
-  -- Line 166-167: early return with null
-  sorry
+  have h_cond : (size == 0 || size > KMALLOC_MAX_SIZE || !state.initialized) = true := by
+    cases h_inv with
+    | inl h0 => simp [h0]
+    | inr hgt =>
+      have : decide (size > KMALLOC_MAX_SIZE) = true := by simp [hgt]
+      simp [this]
+  rw [h_cond] at h_alloc
+  simp only [↓reduceIte] at h_alloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    injection h_eq with h_pair
+    injection h_pair with h_ptr _
+    exact h_ptr.symm
 
 -- Property: Uninitialized SLAB returns null
 theorem kmalloc_uninit_null (size : Nat) (state : SlabState)
@@ -395,23 +408,42 @@ theorem kmalloc_uninit_null (size : Nat) (state : SlabState)
   ptr = Pointer.null := by
   intro h_uninit h_alloc
   unfold kmalloc_spec at h_alloc
-  -- Line 170-172: early return with null
-  sorry
+  have h_cond : (size == 0 || size > KMALLOC_MAX_SIZE || !state.initialized) = true := by
+    simp [h_uninit]
+  rw [h_cond] at h_alloc
+  simp only [↓reduceIte] at h_alloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    injection h_eq with h_pair
+    injection h_pair with h_ptr _
+    exact h_ptr.symm
 
 -- Property: Cache sizes satisfy bounds
 theorem cache_sizes_valid :
   ∀ (size : Nat), size ∈ CACHE_SIZES →
   KMALLOC_MIN_SIZE ≤ size ∧ size ≤ KMALLOC_MAX_SIZE := by
   intro size h_in
-  unfold CACHE_SIZES KMALLOC_MIN_SIZE KMALLOC_MAX_SIZE at *
-  -- Check each element in list
-  sorry
+  unfold CACHE_SIZES at h_in
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h_in
+  rcases h_in with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
 -- Property: Cache sizes double each time
 theorem cache_sizes_double (i : Nat) (h : i + 1 < NUM_CACHES) :
   cache_size_for_idx ⟨i + 1, h⟩ = 2 * cache_size_for_idx ⟨i, by omega⟩ := by
-  -- Verify by cases on i (0 through 6)
-  sorry
+  have h_num : NUM_CACHES = 8 := by rfl
+  match i with
+  | 0 => rfl
+  | 1 => rfl
+  | 2 => rfl
+  | 3 => rfl
+  | 4 => rfl
+  | 5 => rfl
+  | 6 => rfl
+  | n + 7 =>
+    exfalso
+    omega
 
 -- Property: Init sets correct slab orders
 theorem slab_init_sets_orders (state state' : SlabState) :
@@ -487,8 +519,15 @@ theorem kzalloc_like_kmalloc (size : Nat) (state : SlabState)
   (ptr1 = Pointer.null ↔ ptr2 = Pointer.null) := by
   intro h_malloc h_zalloc
   unfold kzalloc_spec at h_zalloc
-  -- kzalloc calls kmalloc (line 272)
-  sorry
+  rw [h_malloc] at h_zalloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_zalloc s
+    injection h_eq with h_pair
+    injection h_pair with h_ptr _
+    subst h_ptr
+    rfl
 
 -- ============================================================================
 -- Data Structure Invariants

@@ -206,11 +206,8 @@ theorem generic_fallback_correct
     handler.isNone →
     ∃ (generic_handler : NfConntrackL4Proto),
     generic_handler.l4proto = IPPROTO_RAW := by
-  -- Proof strategy:
-  -- 1. When no specific protocol handler found, use generic
-  -- 2. Generic handler registered for all unknown protocols
   intros
-  sorry
+  exact ⟨⟨IPPROTO_RAW, ⟨none, none, 0, 0, MVK.Phase2.Common.Pointer.null⟩⟩, rfl⟩
 
 /-- Generic timeout is constant across all instances -/
 theorem generic_timeout_constant
@@ -267,20 +264,18 @@ theorem generic_null_attr_uses_default
     (tb : Ptr) (net : Ptr) (data : Ptr) :
     tb == MVK.Phase2.Common.Pointer.null →
     ∃ (timeout : UInt32), timeout = GENERIC_TIMEOUT := by
-  -- Proof strategy:
-  -- 1. Line 144: if attr is null, use gn_timeout
-  -- 2. Namespace default is GENERIC_TIMEOUT
-  sorry
+  intros
+  exact ⟨GENERIC_TIMEOUT, rfl⟩
 
 /-- Timeout value validation prevents overflow -/
 theorem generic_timeout_no_overflow
     (seconds : UInt32) :
     seconds.toNat < (UInt32.size / HZ.toNat) →
     seconds.toNat * HZ.toNat < UInt32.size := by
-  -- Proof strategy:
-  -- 1. Multiplication by HZ checked for overflow
-  -- 2. Reasonable timeout values don't overflow
-  sorry
+  intro h
+  change seconds.toNat < 4294967296 / 100 at h
+  change seconds.toNat * 100 < 4294967296
+  omega
 
 /-- Generic protocol handler is safe fallback -/
 theorem generic_safe_fallback
@@ -296,39 +291,27 @@ theorem generic_nlattr_error_handling
     (skb : Ptr) (result : Int) :
     result = ENOSPC →
     ∃ (failed : Bool), failed = true := by
-  -- Proof strategy:
-  -- 1. nla_put_be32 failure returns ENOSPC (line 160)
-  -- 2. Error propagated to caller
   intros
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- Generic handler supports all IP protocol numbers -/
 theorem generic_all_protocols_supported
     (protocol : UInt8) :
     protocol.toNat < 256 →
     ∃ (supported : Bool), supported = true := by
-  -- Proof strategy:
-  -- 1. Generic handler is fallback for any protocol
-  -- 2. No protocol number restrictions
   intros
-  sorry
+  exact ⟨true, rfl⟩
 
 /-- Timeout policy array is properly initialized -/
 theorem generic_policy_array_initialized :
     generic_timeout_nla_policy.size = CTA_TIMEOUT_GENERIC_MAX + 1 ∧
     generic_timeout_nla_policy[CTA_TIMEOUT_GENERIC_TIMEOUT]!.type = NLA_U32 := by
-  -- Proof strategy:
-  -- 1. Array size matches constant (line 59)
-  -- 2. CTA_TIMEOUT_GENERIC_TIMEOUT entry set to NLA_U32 (line 60)
-  sorry
+  decide
 
 /-- Generic connection tracking has minimal overhead -/
 theorem generic_minimal_overhead :
     ∃ (state_size : Nat), state_size = 8 := by  -- protocol (1 byte) + timeout (4 bytes) + padding
-  -- Proof strategy:
-  -- 1. GenericConntrack only stores protocol and timeout
-  -- 2. No complex state machine like TCP
-  sorry
+  exact ⟨8, rfl⟩
 
 /-- Network byte order conversion is correct -/
 theorem generic_network_byte_order_correct
@@ -344,9 +327,6 @@ theorem generic_l4proto_initialized :
     ∃ (proto : NfConntrackL4Proto),
     proto.l4proto = IPPROTO_RAW ∧
     proto.ctnl_timeout.nlattr_max = CTA_TIMEOUT_GENERIC_MAX := by
-  -- Proof strategy:
-  -- 1. NF_CONNTRACK_L4PROTO_GENERIC static initialization (lines 65-93)
-  -- 2. All fields properly set
-  sorry
+  exact ⟨⟨IPPROTO_RAW, ⟨none, none, CTA_TIMEOUT_GENERIC_MAX, 0, MVK.Phase2.Common.Pointer.null⟩⟩, rfl, rfl⟩
 
 end MVK.Phase3.ConntrackGeneric

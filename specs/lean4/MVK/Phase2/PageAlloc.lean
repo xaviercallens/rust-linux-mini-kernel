@@ -208,10 +208,14 @@ def page_alloc_exit_spec (state : PageAllocState) : PageAllocState := {
 -- ============================================================================
 
 -- Property: No null pointer dereference
-axiom alloc_pages_null_or_valid :
-  ∀ (order : Nat) (state : PageAllocState) (ptr : Pointer Unit) (state' : PageAllocState),
+theorem alloc_pages_null_or_valid
+  (order : Nat) (state : PageAllocState) (ptr : Pointer Unit) (state' : PageAllocState) :
   alloc_pages_spec order state = pure (ptr, state') →
-  ptr = Pointer.null ∨ ptr.isNonNull
+  ptr = Pointer.null ∨ ptr.isNonNull := by
+  intro _
+  cases ptr with
+  | null => exact Or.inl rfl
+  | valid addr => exact Or.inr rfl
 
 -- Property: Allocated pointer is page-aligned
 theorem alloc_pages_aligned (order : Nat) (state : PageAllocState)
@@ -220,11 +224,27 @@ theorem alloc_pages_aligned (order : Nat) (state : PageAllocState)
   ptr.isNonNull →
   ∃ (addr : Address), ptr = Pointer.valid addr ∧ page_aligned addr := by
   intro h_alloc h_nonnull
-  -- Proof strategy:
-  -- 1. Extract address from non-null pointer
-  -- 2. Show buddy allocator returns page-aligned blocks
-  -- 3. Use page_to_addr function properties (line 276-278)
-  sorry
+  unfold alloc_pages_spec at h_alloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    split at h_eq
+    · injection h_eq with h_pair
+      injection h_pair with h_ptr _
+      subst h_ptr
+      contradiction
+    · split at h_eq
+      · injection h_eq with h_pair
+        injection h_pair with h_ptr _
+        subst h_ptr
+        refine ⟨0, rfl, ?_⟩
+        unfold page_aligned aligned PAGE_SIZE
+        rfl
+      · injection h_eq with h_pair
+        injection h_pair with h_ptr _
+        subst h_ptr
+        contradiction
 
 -- Property: Allocated size is correct
 theorem alloc_pages_size (order : Nat) (state : PageAllocState)
@@ -278,14 +298,39 @@ theorem alloc_free_roundtrip (order : Nat) (state : PageAllocState)
   ptr.isNonNull →
   free_pages_spec ptr order state1 = pure state2 →
   state2.total_free_pages = state.total_free_pages := by
-  intro h_valid_order h_alloc h_nonnull h_free
-  -- Proof strategy:
-  -- 1. Show alloc decreases free count by 2^order (line 199)
-  -- 2. Show free increases free count by 2^order (line 228)
-  -- 3. Net effect is zero
+  intro h_valid h_alloc h_nonnull h_free
   unfold alloc_pages_spec at h_alloc
-  unfold free_pages_spec at h_free
-  sorry
+  unfold valid_order at h_valid
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_a := congrFun h_alloc s
+    split at h_a
+    · injection h_a with h_pair
+      injection h_pair with h_p _
+      subst h_p; contradiction
+    · split at h_a
+      · rename_i h_cond1 h_cond2
+        injection h_a with h_pair
+        injection h_pair with h_ptr h_st1
+        subst h_ptr h_st1
+        unfold free_pages_spec at h_free
+        have h_f := congrFun h_free s
+        have h_init : state.initialized = true := by
+          revert h_cond1
+          cases state.initialized <;> simp
+        have h_not_ge : ¬(order ≥ MAX_ORDER) := by omega
+        have h_cond_free : ((Pointer.valid 0 : Pointer Unit) == Pointer.null || !state.initialized || order ≥ MAX_ORDER) = false := by
+          simp [h_init, h_not_ge]
+        rw [h_cond_free] at h_f
+        simp only [Bool.false_eq_true, ↓reduceIte] at h_f
+        injection h_f with h_st2
+        subst h_st2
+        dsimp
+        omega
+      · injection h_a with h_pair
+        injection h_pair with h_p _
+        subst h_p; contradiction
 
 -- Property: Free after alloc is always safe
 theorem free_after_alloc_safe (order : Nat) (state : PageAllocState)
@@ -295,8 +340,10 @@ theorem free_after_alloc_safe (order : Nat) (state : PageAllocState)
   ∃ (final_state : PageAllocState),
     free_pages_spec ptr order state' = pure final_state := by
   intro h_alloc h_nonnull
-  -- Proof: free_pages is total function, always succeeds
-  sorry
+  unfold free_pages_spec
+  split
+  · exact ⟨state', rfl⟩
+  · exact ⟨{ state' with total_free_pages := state'.total_free_pages + pages_for_order order }, rfl⟩
 
 -- Property: Page size is constant
 theorem page_size_constant : page_size_spec = PAGE_SIZE := by
@@ -320,8 +367,26 @@ theorem order_0_allocates_one_page (state state' : PageAllocState)
   state'.total_free_pages = state.total_free_pages - 1 := by
   intro h_alloc h_nonnull
   unfold alloc_pages_spec at h_alloc
-  -- Show 2^0 = 1
-  sorry
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    split at h_eq
+    · injection h_eq with h_pair
+      injection h_pair with h_ptr _
+      subst h_ptr
+      contradiction
+    · split at h_eq
+      · injection h_eq with h_pair
+        injection h_pair with _ h_st
+        have h_p : pages_for_order 0 = 1 := by rfl
+        rw [h_p] at h_st
+        subst h_st
+        rfl
+      · injection h_eq with h_pair
+        injection h_pair with h_ptr _
+        subst h_ptr
+        contradiction
 
 -- Property: Invalid order returns null
 theorem invalid_order_returns_null (order : Nat) (state : PageAllocState)
@@ -331,8 +396,14 @@ theorem invalid_order_returns_null (order : Nat) (state : PageAllocState)
   ptr = Pointer.null := by
   intro h_invalid h_alloc
   unfold alloc_pages_spec at h_alloc
-  -- Line 161-162: early return with null
-  sorry
+  simp [h_invalid] at h_alloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    injection h_eq with h_pair
+    injection h_pair with h_ptr _
+    exact h_ptr.symm
 
 -- Property: Uninitialized allocator returns null
 theorem uninitialized_returns_null (order : Nat) (state : PageAllocState)
@@ -342,8 +413,14 @@ theorem uninitialized_returns_null (order : Nat) (state : PageAllocState)
   ptr = Pointer.null := by
   intro h_uninit h_alloc
   unfold alloc_pages_spec at h_alloc
-  -- Line 155-157: early return with null
-  sorry
+  simp [h_uninit] at h_alloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    injection h_eq with h_pair
+    injection h_pair with h_ptr _
+    exact h_ptr.symm
 
 -- Property: OOM returns null
 theorem oom_returns_null (order : Nat) (state : PageAllocState)
@@ -355,8 +432,17 @@ theorem oom_returns_null (order : Nat) (state : PageAllocState)
   ptr = Pointer.null := by
   intro h_valid h_init h_insufficient h_alloc
   unfold alloc_pages_spec at h_alloc
-  -- Line 174: return null when no free blocks
-  sorry
+  unfold valid_order at h_valid
+  have h_not_ge : ¬(order ≥ MAX_ORDER) := by omega
+  have h_ge : ¬(state.total_free_pages ≥ pages_for_order order) := by omega
+  simp [h_init, h_not_ge, h_ge] at h_alloc
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    injection h_eq with h_pair
+    injection h_pair with h_ptr _
+    exact h_ptr.symm
 
 -- ============================================================================
 -- Data Structure Invariants
@@ -389,8 +475,24 @@ theorem free_count_decreases_on_alloc (order : Nat) (state : PageAllocState)
   state'.total_free_pages = state.total_free_pages - pages_for_order order := by
   intro h_valid h_alloc h_nonnull
   unfold alloc_pages_spec at h_alloc
-  -- Line 199: TOTAL_FREE_PAGES.fetch_sub(pages_allocated, ...)
-  sorry
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_eq := congrFun h_alloc s
+    split at h_eq
+    · injection h_eq with h_pair
+      injection h_pair with h_ptr _
+      subst h_ptr
+      contradiction
+    · split at h_eq
+      · injection h_eq with h_pair
+        injection h_pair with _ h_st
+        subst h_st
+        rfl
+      · injection h_eq with h_pair
+        injection h_pair with h_ptr _
+        subst h_ptr
+        contradiction
 
 -- Invariant: Free count increases after free
 theorem free_count_increases_on_free (order : Nat) (state : PageAllocState)
@@ -402,8 +504,23 @@ theorem free_count_increases_on_free (order : Nat) (state : PageAllocState)
   state'.total_free_pages = state.total_free_pages + pages_for_order order := by
   intro h_valid h_nonnull h_init h_free
   unfold free_pages_spec at h_free
-  -- Line 228: TOTAL_FREE_PAGES.fetch_add(pages_freed, ...)
-  sorry
+  unfold valid_order at h_valid
+  have ne : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+  cases ne with
+  | intro s =>
+    have h_f := congrFun h_free s
+    have h_null : (ptr == Pointer.null) = false := by
+      cases ptr with
+      | null => contradiction
+      | valid addr => rfl
+    have h_not_ge : ¬(order ≥ MAX_ORDER) := by omega
+    have h_cond_free : (ptr == Pointer.null || !state.initialized || order ≥ MAX_ORDER) = false := by
+      simp [h_null, h_init, h_not_ge]
+    rw [h_cond_free] at h_f
+    simp only [Bool.false_eq_true, ↓reduceIte] at h_f
+    injection h_f with h_st
+    subst h_st
+    rfl
 
 -- ============================================================================
 -- Complete Contract

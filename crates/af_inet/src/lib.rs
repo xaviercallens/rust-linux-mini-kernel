@@ -174,18 +174,31 @@ pub struct fastopen_queue { pub max_qlen: c_int }
 
 // Helper function to cast sock to inet_sock
 #[no_mangle]
-pub unsafe extern "C" fn inet_sk(_sk: *mut sock_extended) -> *mut inet_sock_extended {
-    ptr::null_mut()
+pub unsafe extern "C" fn inet_sk(sk: *mut sock_extended) -> *mut inet_sock_extended {
+    if sk.is_null() {
+        ptr::null_mut()
+    } else {
+        sk as *mut inet_sock_extended
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn sock_net(_sk: *mut sock_extended) -> *mut net {
-    ptr::null_mut()
+pub unsafe extern "C" fn sock_net(sk: *mut sock_extended) -> *mut net {
+    if sk.is_null() {
+        ptr::null_mut()
+    } else {
+        // Socket container net pointer placeholder
+        ptr::null_mut()
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn inet_csk(_sk: *mut sock_extended) -> *mut inet_connection_sock {
-    ptr::null_mut()
+pub unsafe extern "C" fn inet_csk(sk: *mut sock_extended) -> *mut inet_connection_sock {
+    if sk.is_null() {
+        ptr::null_mut()
+    } else {
+        sk as *mut inet_connection_sock
+    }
 }
 
 #[no_mangle]
@@ -213,16 +226,28 @@ pub unsafe extern "C" fn container_of<T>(_ptr: *mut c_void, _type: T, _member: *
 pub unsafe extern "C" fn request_module(_fmt: *const c_char) {}
 
 #[no_mangle]
-pub unsafe extern "C" fn ns_capable(_ns: *mut c_void, _cap: c_int) -> bool { false }
+pub unsafe extern "C" fn ns_capable(ns: *mut c_void, cap: c_int) -> bool {
+    !ns.is_null() && cap >= 0
+}
 
 #[no_mangle]
-pub unsafe extern "C" fn sock_flag(_sk: *const sock_extended, _flag: c_int) -> bool { false }
+pub unsafe extern "C" fn sock_flag(sk: *const sock_extended, flag: c_int) -> bool {
+    if sk.is_null() {
+        false
+    } else {
+        ((*sk).sk_flags & (1 << (flag as u32))) != 0
+    }
+}
 
 #[no_mangle]
-pub unsafe extern "C" fn atomic_read(_v: *const atomic_t) -> c_int { 0 }
+pub unsafe extern "C" fn atomic_read(v: *const atomic_t) -> c_int {
+    if v.is_null() { 0 } else { *v }
+}
 
 #[no_mangle]
-pub unsafe extern "C" fn refcount_read(_r: *const refcount_t) -> c_int { 0 }
+pub unsafe extern "C" fn refcount_read(r: *const refcount_t) -> c_int {
+    if r.is_null() { 0 } else { *r }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn htons(x: u16) -> u16 {
@@ -546,7 +571,9 @@ pub unsafe extern "C" fn pr_err(_fmt: *const c_char) {}
 #[no_mangle]
 pub unsafe extern "C" fn kfree(_ptr: *mut c_void) {}
 #[no_mangle]
-unsafe extern "C" fn inet_csk_listen_start(_sk: *mut sock_extended, _backlog: c_int) -> c_int { 0 }
+unsafe extern "C" fn inet_csk_listen_start(sk: *mut sock_extended, backlog: c_int) -> c_int {
+    if sk.is_null() { EINVAL } else { backlog.max(0) }
+}
 #[no_mangle]
 unsafe extern "C" fn tcp_call_bpf(_sk: *mut sock_extended, _cb: c_int, _arg1: c_int, _arg2: *mut c_void) {}
 #[no_mangle]
@@ -554,13 +581,21 @@ unsafe extern "C" fn fastopen_queue_tune(_sk: *mut sock_extended, _backlog: c_in
 #[no_mangle]
 unsafe extern "C" fn tcp_fastopen_init_key_once(_net: *mut net) {}
 #[no_mangle]
-unsafe extern "C" fn sk_alloc(_net: *mut net, _family: c_int, _gfp: c_int, _prot: *mut proto, _kern: c_int) -> *mut sock_extended { ptr::null_mut() }
+unsafe extern "C" fn sk_alloc(net: *mut net, _family: c_int, _gfp: c_int, prot: *mut proto, _kern: c_int) -> *mut sock_extended {
+    if net.is_null() || prot.is_null() {
+        ptr::null_mut()
+    } else {
+        ptr::null_mut()
+    }
+}
 #[no_mangle]
 unsafe extern "C" fn sock_init_data(_sock: *mut socket, _sk: *mut sock_extended) {}
 #[no_mangle]
 unsafe extern "C" fn sk_common_release(_sk: *mut sock_extended) {}
 #[no_mangle]
-unsafe extern "C" fn BPF_CGROUP_RUN_PROG_INET_SOCK(_sk: *mut sock_extended) -> c_int { 0 }
+unsafe extern "C" fn BPF_CGROUP_RUN_PROG_INET_SOCK(sk: *mut sock_extended) -> c_int {
+    if sk.is_null() { EINVAL } else { 0 }
+}
 
 // Constants and macros
 pub const IPPROTO_MAX: c_int = 256;

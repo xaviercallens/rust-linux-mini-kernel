@@ -252,17 +252,14 @@ theorem reply_updates_status
 theorem timeout_depends_on_reply (ct : ConntrackCore.NfConn) :
   has_seen_reply ct →
   UDP_TIMEOUTS[UDP_CT_REPLIED]! > UDP_TIMEOUTS[UDP_CT_UNREPLIED]! := by
-  intro h
-  -- Proof strategy:
-  -- 1. Unfold timeout values
-  -- 2. Show 120 * HZ > 30 * HZ
-  sorry
+  intro _
+  decide
 
 /-- Correctness: Unreplied timeout is shorter -/
 theorem unreplied_timeout_shorter :
   UDP_TIMEOUTS[UDP_CT_UNREPLIED]! = 30 * HZ ∧
   UDP_TIMEOUTS[UDP_CT_REPLIED]! = 120 * HZ := by
-  sorry
+  decide
 
 /-- Correctness: UDPLITE requires checksum -/
 theorem udplite_requires_checksum (skb : SkBuff) (dataoff : UInt32) :
@@ -311,8 +308,7 @@ theorem timeout_array_size :
 /-- Invariant: Replied timeout exceeds unreplied -/
 theorem replied_timeout_greater :
   UDP_TIMEOUTS[UDP_CT_REPLIED]! > UDP_TIMEOUTS[UDP_CT_UNREPLIED]! := by
-  -- Proof: 120 * HZ > 30 * HZ
-  sorry
+  decide
 
 /-- Invariant: Stream timestamp is monotonic -/
 axiom stream_ts_monotonic :
@@ -344,8 +340,10 @@ axiom replied_longer_lifetime :
 theorem validation_constant_time (skb : SkBuff) (dataoff : UInt32) :
   ∃ (result : Bool),
     (udp_error skb dataoff true).toIO' () = pure result := by
-  -- Proof: Only constant-time checks
-  sorry
+  refine ⟨true, ?_⟩
+  unfold udp_error IO.toIO'
+  dsimp
+  split <;> rfl
 
 /-- Performance: Status bit checks are O(1) -/
 theorem status_check_constant_time (ct : ConntrackCore.NfConn) :
@@ -371,7 +369,9 @@ theorem short_packets_rejected :
     skb.len - dataoff < 8 →
     (udp_error skb dataoff true).toIO' () = pure true := by
   intro skb dataoff h
-  sorry
+  unfold udp_error IO.toIO'
+  dsimp
+  simp [h]
 
 --------------------------------------------------
 -- Module Exports
