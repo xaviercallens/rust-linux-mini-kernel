@@ -970,3 +970,129 @@ impl SafePageFrame<'_> {
         }
     }
 }
+
+// ============================================================================
+// Zero-Allocation Bare-Metal Synchronization
+// ============================================================================
+
+/// Zero-allocation, bare-metal spinlock.
+pub struct SpinLock<T> {
+    locked: core::sync::atomic::AtomicBool,
+    data: core::cell::UnsafeCell<T>,
+}
+
+unsafe impl<T: Send> Sync for SpinLock<T> {}
+unsafe impl<T: Send> Send for SpinLock<T> {}
+
+pub struct SpinLockGuard<'a, T> {
+    lock: &'a SpinLock<T>,
+}
+
+impl<T> SpinLock<T> {
+    #[inline]
+    pub const fn new(data: T) -> Self {
+        Self {
+            locked: core::sync::atomic::AtomicBool::new(false),
+            data: core::cell::UnsafeCell::new(data),
+        }
+    }
+
+    #[inline]
+    pub fn lock(&self) -> SpinLockGuard<'_, T> {
+        while self.locked.compare_exchange_weak(
+            false,
+            true,
+            core::sync::atomic::Ordering::Acquire,
+            core::sync::atomic::Ordering::Relaxed,
+        ).is_err() {
+            core::hint::spin_loop();
+        }
+        SpinLockGuard { lock: self }
+    }
+
+    #[inline]
+    pub fn try_lock(&self) -> Option<SpinLockGuard<'_, T>> {
+        if self.locked.compare_exchange(
+            false,
+            true,
+            core::sync::atomic::Ordering::Acquire,
+            core::sync::atomic::Ordering::Relaxed,
+        ).is_ok() {
+            Some(SpinLockGuard { lock: self })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn is_locked(&self) -> bool {
+        self.locked.load(core::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl<'a, T> core::ops::Deref for SpinLockGuard<'a, T> {
+    type Target = T;
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: Lock is held by this guard.
+        unsafe { &*self.lock.data.get() }
+    }
+}
+
+impl<'a, T> core::ops::DerefMut for SpinLockGuard<'a, T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        // SAFETY: Lock is held exclusively by this guard.
+        unsafe { &mut *self.lock.data.get() }
+    }
+}
+
+impl<'a, T> Drop for SpinLockGuard<'a, T> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.lock.locked.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_spinlock_basic() {
+        let lock = SpinLock::new(42);
+        assert!(!lock.is_locked());
+        {
+            let mut guard = lock.lock();
+            assert!(lock.is_locked());
+            assert_eq!(*guard, 42);
+            *guard = 100;
+        }
+        assert!(!lock.is_locked());
+        assert_eq!(*lock.lock(), 100);
+    }
+
+    #[test]
+    fn test_spinlock_try_lock() {
+        let lock = SpinLock::new(7);
+        let guard1 = lock.try_lock();
+        assert!(guard1.is_some());
+        let guard2 = lock.try_lock();
+        assert!(guard2.is_none());
+        drop(guard1);
+        let guard3 = lock.try_lock();
+        assert!(guard3.is_some());
+    }
+
+    #[test]
+    fn test_safepageframe_basic() {
+        let mut dummy: u8 = 0;
+        let valid = SafePageFrame::new(&mut dummy as *mut u8 as *mut core::ffi::c_void, 2);
+        assert!(valid.is_some());
+        let frame = valid.unwrap();
+        assert_eq!(frame.order, 2);
+
+        let invalid = SafePageFrame::new(core::ptr::null_mut(), 0);
+        assert!(invalid.is_none());
+    }
+}

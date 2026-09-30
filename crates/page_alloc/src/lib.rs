@@ -49,19 +49,64 @@ impl FreeAreaWrapper {
 
 static TOTAL_FREE_PAGES: AtomicUsize = AtomicUsize::new(0);
 
-// Page descriptor
-#[repr(C)]
-#[derive(Copy, Clone)]
+// ============================================================================
+// Safe Page Frame Abstraction with Compile-Time Type-State
+// ============================================================================
 
-// ============================================================================
-// Safe Page Frame Abstraction
-// ============================================================================
-pub struct SafePageFrame<'a> {
+/// Type-state marker indicating the page frame is free.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Free;
+
+/// Type-state marker indicating the page frame is allocated.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Allocated;
+
+/// Type-state marker indicating the page frame is mapped to a SLAB cache.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct SlabMapped;
+
+pub trait PageFrameState: 'static {}
+impl PageFrameState for Free {}
+impl PageFrameState for Allocated {}
+impl PageFrameState for SlabMapped {}
+
+pub struct SafePageFrame<'a, S: PageFrameState = Free> {
     ptr: *mut Page,
-    _marker: core::marker::PhantomData<&'a mut Page>,
+    _marker: core::marker::PhantomData<(&'a mut Page, S)>,
 }
 
-impl<'a> SafePageFrame<'a> {
+impl<'a, S: PageFrameState> SafePageFrame<'a, S> {
+    #[inline(always)]
+    pub fn set_order(&mut self, order: u8) {
+        // SAFETY: self.ptr is verified non-null and valid for the lifetime of SafePageFrame.
+        unsafe { (*self.ptr).order = order; }
+    }
+
+    #[inline(always)]
+    pub fn get_order(&self) -> u8 {
+        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
+        unsafe { (*self.ptr).order }
+    }
+
+    #[inline(always)]
+    pub fn is_free(&self) -> bool {
+        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
+        unsafe { (*self.ptr).is_free() }
+    }
+
+    #[inline(always)]
+    pub fn is_slab(&self) -> bool {
+        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
+        unsafe { ((*self.ptr).flags & PG_SLAB) != 0 }
+    }
+
+    #[inline(always)]
+    pub fn as_mut_ptr(&self) -> *mut Page {
+        self.ptr
+    }
+}
+
+impl<'a> SafePageFrame<'a, Free> {
     #[inline(always)]
     /// # Safety
     /// Caller must ensure pointer is valid.
@@ -74,38 +119,46 @@ impl<'a> SafePageFrame<'a> {
     }
 
     #[inline(always)]
-    pub fn set_order(&mut self, order: u8) {
-        // SAFETY: self.ptr is verified non-null and valid for the lifetime of SafePageFrame.
-        unsafe { (*self.ptr).order = order; }
-    }
-
-    #[inline(always)]
-    pub fn mark_allocated(&mut self) {
+    pub fn mark_allocated(self) -> SafePageFrame<'a, Allocated> {
         // SAFETY: self.ptr is valid for writes as verified on SafePageFrame construction.
         unsafe { (*self.ptr).mark_allocated(); }
+        SafePageFrame { ptr: self.ptr, _marker: core::marker::PhantomData }
+    }
+}
+
+impl<'a> SafePageFrame<'a, Allocated> {
+    #[inline(always)]
+    /// # Safety
+    /// Caller must ensure pointer points to an allocated page.
+    pub unsafe fn from_allocated(ptr: *mut Page) -> Option<Self> {
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self { ptr, _marker: core::marker::PhantomData })
+        }
     }
 
     #[inline(always)]
-    pub fn mark_free(&mut self) {
+    pub fn mark_free(self) -> SafePageFrame<'a, Free> {
         // SAFETY: self.ptr is valid for writes as verified on SafePageFrame construction.
         unsafe { (*self.ptr).mark_free(); }
+        SafePageFrame { ptr: self.ptr, _marker: core::marker::PhantomData }
     }
 
     #[inline(always)]
-    pub fn is_free(&self) -> bool {
-        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
-        unsafe { (*self.ptr).is_free() }
+    pub fn map_to_slab(self) -> SafePageFrame<'a, SlabMapped> {
+        // SAFETY: self.ptr is valid for writes as verified on SafePageFrame construction.
+        unsafe { (*self.ptr).flags |= PG_SLAB; }
+        SafePageFrame { ptr: self.ptr, _marker: core::marker::PhantomData }
     }
+}
 
+impl<'a> SafePageFrame<'a, SlabMapped> {
     #[inline(always)]
-    pub fn get_order(&self) -> u8 {
-        // SAFETY: self.ptr is valid for reads as verified on SafePageFrame construction.
-        unsafe { (*self.ptr).order }
-    }
-    
-    #[inline(always)]
-    pub fn as_mut_ptr(&self) -> *mut Page {
-        self.ptr
+    pub fn unmap_slab(self) -> SafePageFrame<'a, Allocated> {
+        // SAFETY: self.ptr is valid for writes as verified on SafePageFrame construction.
+        unsafe { (*self.ptr).flags &= !PG_SLAB; }
+        SafePageFrame { ptr: self.ptr, _marker: core::marker::PhantomData }
     }
 }
 
@@ -318,8 +371,8 @@ pub unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
 
     // Mark page as allocated
     if let Some(mut sp) = SafePageFrame::new(page) {
-        sp.mark_allocated();
         sp.set_order(order as u8);
+        let _allocated = sp.mark_allocated();
     }
 
     let pages_allocated = 1 << order;
@@ -354,8 +407,8 @@ pub unsafe extern "C" fn free_pages(ptr: *mut c_void, order: c_int) {
         return;
     }
 
-    if let Some(mut sp) = SafePageFrame::new(page) {
-        sp.mark_free();
+    if let Some(sp) = SafePageFrame::from_allocated(page) {
+        let _freed = sp.mark_free();
     }
 
     let pages_freed = 1 << order;
@@ -860,25 +913,31 @@ mod tests {
         }
     }
 
-    // === Additional coverage tests for 100% ===
+    #[test]
+    fn test_safepageframe_typestate_transitions() {
+        let mut page = Page::new();
+        let page_ptr = &mut page as *mut Page;
 
-    
+        // Start in Free state
+        let free_frame = unsafe { SafePageFrame::new(page_ptr) }.expect("valid page pointer");
+        assert!(free_frame.is_free());
+        assert!(!free_frame.is_slab());
 
-    
+        // Free -> Allocated
+        let allocated_frame = free_frame.mark_allocated();
+        assert!(!allocated_frame.is_free());
+        assert!(!allocated_frame.is_slab());
 
-    
+        // Allocated -> SlabMapped
+        let slab_frame = allocated_frame.map_to_slab();
+        assert!(slab_frame.is_slab());
 
-    
+        // SlabMapped -> Allocated
+        let unmapped_frame = slab_frame.unmap_slab();
+        assert!(!unmapped_frame.is_slab());
 
-    
-
-    
-
-    
-
-    
-
-    
-
-    
+        // Allocated -> Free
+        let back_to_free = unmapped_frame.mark_free();
+        assert!(back_to_free.is_free());
+    }
 }

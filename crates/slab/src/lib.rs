@@ -272,12 +272,19 @@ pub unsafe extern "C" fn kfree(ptr: *mut c_void) {
 
         while !slab.is_null() {
             let slab_start = slab as usize;
-            let slab_size = (page_size() as usize) * (1 << (*cache).slab_order);
-            let slab_end = slab_start + slab_size;
             let ptr_addr = ptr as usize;
+            let object_size = (*cache).object_size;
+            let objects_start = slab_start + core::mem::size_of::<Slab>();
+            let objects_end = objects_start + (*slab).num_objects * object_size;
 
-            if ptr_addr >= slab_start && ptr_addr < slab_end {
-                // Found the slab
+            if ptr_addr >= objects_start && ptr_addr < objects_end {
+                let offset = ptr_addr - objects_start;
+                // Reject unaligned interior pointer
+                if offset % object_size != 0 {
+                    return;
+                }
+
+                // Found the slab with valid aligned object
                 let obj = ptr as *mut SlabObject;
                 (*obj).next = (*slab).free_list;
                 (*slab).free_list = obj;
@@ -1193,6 +1200,30 @@ mod tests {
 
             // We may or may not hit failure depending on mock allocator limits
             // The test is valid either way
+        }
+    }
+
+    #[test]
+    fn test_kfree_boundary_and_interior_pointer_rejection() {
+        unsafe {
+            slab_exit();
+            slab_init();
+
+            let ptr = kmalloc(128);
+            assert!(!ptr.is_null());
+
+            // Attempt to free interior pointer (offset by 4 bytes)
+            let interior_ptr = (ptr as usize + 4) as *mut c_void;
+            let allocated_before = kmem_cache_stat(2);
+            kfree(interior_ptr);
+            let allocated_after = kmem_cache_stat(2);
+            // Interior pointer must be ignored/rejected without altering allocated count
+            assert_eq!(allocated_before, allocated_after);
+
+            // Properly free the object
+            kfree(ptr);
+            let allocated_final = kmem_cache_stat(2);
+            assert_eq!(allocated_final, allocated_before - 1);
         }
     }
 }

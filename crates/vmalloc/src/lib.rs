@@ -4,16 +4,44 @@
 
 //! Virtual memory allocator
 //!
-//! This module implements vmalloc functionality for the Rust Linux Mini Kernel.
-//! Based on Linux kernel mm/vmalloc.c
+//! This module implements freestanding vmalloc functionality for the Rust Linux Mini Kernel.
+//! Based on Linux kernel mm/vmalloc.c, backed by physical page allocation without libc dependencies.
 
-use core::ffi::c_int;
+#[cfg(test)]
+extern crate std;
+
+use core::ffi::{c_int, c_ulong, c_void};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+const VMALLOC_MAGIC: u32 = 0x564D_414C; // "VMAL"
+const PAGE_SIZE: usize = 4096;
+
+#[repr(C)]
+struct VmallocArea {
+    magic: u32,
+    order: c_int,
+    size: usize,
+    nr_pages: usize,
+}
+
+#[cfg(not(test))]
+extern "C" {
+    fn alloc_pages(order: c_int) -> *mut c_void;
+    fn free_pages(ptr: *mut c_void, order: c_int);
+    fn page_size() -> c_ulong;
+}
+
+#[cfg(test)]
+use self::tests::{alloc_pages, free_pages, page_size};
+
+pub static VMALLOC_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 /// Module initialization
 #[no_mangle]
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn vmalloc_init() -> c_int {
+    VMALLOC_INITIALIZED.store(true, Ordering::Release);
     0
 }
 
@@ -22,24 +50,59 @@ pub unsafe extern "C" fn vmalloc_init() -> c_int {
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn vmalloc_exit() {
+    VMALLOC_INITIALIZED.store(false, Ordering::Release);
 }
 
-// Exports for FFI compatibility
-#[no_mangle]
-pub static VMALLOC_INITIALIZED: bool = false;
+/// Helper to compute minimum buddy order for given size
+fn size_to_order(total_bytes: usize) -> c_int {
+    let pg_size = unsafe { page_size() as usize };
+    let mut order = 0;
+    while (pg_size << order) < total_bytes && order < 11 {
+        order += 1;
+    }
+    order as c_int
+}
 
-/// Allocate virtually contiguous memory.
+/// Allocate virtually contiguous memory backed by physical pages.
 ///
 /// # Safety
 /// The caller must ensure that the allocated memory is initialized before use
 /// and released via `vfree`.
 #[no_mangle]
-pub unsafe extern "C" fn vmalloc(size: usize) -> *mut core::ffi::c_void {
+pub unsafe extern "C" fn vmalloc(size: usize) -> *mut c_void {
     if size == 0 {
         return core::ptr::null_mut();
     }
-    // SAFETY: size is verified non-zero before calling C allocator.
-    unsafe { libc::malloc(size) }
+
+    let header_size = core::mem::size_of::<VmallocArea>();
+    let total_bytes = match size.checked_add(header_size) {
+        Some(b) => b,
+        None => return core::ptr::null_mut(),
+    };
+
+    let order = size_to_order(total_bytes);
+    if order >= 11 {
+        return core::ptr::null_mut();
+    }
+
+    // SAFETY: Allocating pages from underlying physical page allocator
+    let page_mem = unsafe { alloc_pages(order) };
+    if page_mem.is_null() {
+        return core::ptr::null_mut();
+    }
+
+    let area = page_mem as *mut VmallocArea;
+    let nr_pages = (1 << order) as usize;
+
+    unsafe {
+        (*area).magic = VMALLOC_MAGIC;
+        (*area).order = order;
+        (*area).size = size;
+        (*area).nr_pages = nr_pages;
+
+        // Return memory immediately after the VmallocArea header
+        (page_mem as usize + header_size) as *mut c_void
+    }
 }
 
 /// Free virtually contiguous memory allocated with `vmalloc`.
@@ -47,29 +110,125 @@ pub unsafe extern "C" fn vmalloc(size: usize) -> *mut core::ffi::c_void {
 /// # Safety
 /// `addr` must point to memory returned by `vmalloc`, or be null / sentinel.
 #[no_mangle]
-pub unsafe extern "C" fn vfree(addr: *mut core::ffi::c_void) {
+pub unsafe extern "C" fn vfree(addr: *mut c_void) {
     if addr.is_null() || addr as usize == 1 {
         return;
     }
-    // SAFETY: addr is verified non-null and not the sentinel pointer.
-    unsafe { libc::free(addr) }
+
+    let header_size = core::mem::size_of::<VmallocArea>();
+    let area_addr = addr as usize - header_size;
+    let area = area_addr as *mut VmallocArea;
+
+    unsafe {
+        // Validate magic header to protect against double free and alien pointers
+        if (*area).magic != VMALLOC_MAGIC {
+            return;
+        }
+
+        // Invalidate magic immediately to mitigate double-free corruption
+        (*area).magic = 0;
+        let order = (*area).order;
+
+        free_pages(area as *mut c_void, order);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use std::vec::Vec;
+    use std::vec;
+
+    static MOCK_PAGES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+
+    pub(crate) unsafe extern "C" fn alloc_pages(order: c_int) -> *mut c_void {
+        if order < 0 || order >= 11 {
+            return core::ptr::null_mut();
+        }
+        let size = 4096 * (1 << order);
+        let mut buf = vec![0u8; size];
+        let ptr = buf.as_mut_ptr() as *mut c_void;
+        let mut pool = MOCK_PAGES.lock().unwrap();
+        pool.push(buf);
+        ptr
+    }
+
+    pub(crate) unsafe extern "C" fn free_pages(_ptr: *mut c_void, _order: c_int) {
+        // In mock test harness, page free accepts the call safely
+    }
+
+    pub(crate) unsafe extern "C" fn page_size() -> c_ulong {
+        4096
+    }
 
     #[test]
     fn test_init_exit() {
-        // SAFETY: Exercising module lifecycle and memory allocator functions in test harness.
         unsafe {
             assert_eq!(vmalloc_init(), 0);
+            assert!(VMALLOC_INITIALIZED.load(Ordering::Acquire));
             vmalloc_exit();
+            assert!(!VMALLOC_INITIALIZED.load(Ordering::Acquire));
+        }
+    }
+
+    #[test]
+    fn test_vmalloc_basic_alloc_and_free() {
+        unsafe {
             let ptr = vmalloc(1024);
             assert!(!ptr.is_null());
             vfree(ptr);
-            vfree(1 as *mut core::ffi::c_void);
+        }
+    }
+
+    #[test]
+    fn test_vmalloc_zero_size() {
+        unsafe {
+            let ptr = vmalloc(0);
+            assert!(ptr.is_null());
+        }
+    }
+
+    #[test]
+    fn test_vmalloc_write_and_read() {
+        unsafe {
+            let ptr = vmalloc(256) as *mut u8;
+            assert!(!ptr.is_null());
+            for i in 0..256 {
+                core::ptr::write(ptr.add(i), (i & 0xFF) as u8);
+            }
+            for i in 0..256 {
+                assert_eq!(core::ptr::read(ptr.add(i)), (i & 0xFF) as u8);
+            }
+            vfree(ptr as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn test_vmalloc_sentinel_and_null_free() {
+        unsafe {
             vfree(core::ptr::null_mut());
+            vfree(1 as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn test_vmalloc_double_free_mitigation() {
+        unsafe {
+            let ptr = vmalloc(512);
+            assert!(!ptr.is_null());
+            vfree(ptr);
+            // Second free should safely be rejected by magic check
+            vfree(ptr);
+        }
+    }
+
+    #[test]
+    fn test_vmalloc_large_allocation() {
+        unsafe {
+            let ptr = vmalloc(16 * 1024); // 16 KB -> order 3
+            assert!(!ptr.is_null());
+            vfree(ptr);
         }
     }
 }
