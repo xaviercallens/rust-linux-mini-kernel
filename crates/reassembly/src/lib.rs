@@ -1,9 +1,7 @@
-#![allow(clippy::all, clippy::pedantic)]
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(not(test), no_main)]
 #![no_builtins]
 #![allow(non_camel_case_types)]
-#![allow(clippy::all)]
 #![allow(dead_code, unused_imports, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_assignments, unused_attributes, private_interfaces, unused_comparisons, unexpected_cfgs, static_mut_refs, no_mangle_generic_items, unused_unsafe)]
 
 use core::ptr;
@@ -88,6 +86,15 @@ pub struct IP6CB {
 #[inline(always)]
 unsafe fn ip6cb(_skb: *mut sk_buff) -> *mut IP6CB {
     ptr::null_mut()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ipv6_get_dsfield(ipv6h: *const ipv6hdr) -> u8 {
+    if ipv6h.is_null() {
+        return 0;
+    }
+    let h = &*ipv6h;
+    ((h.version_priority & 0x0F) << 4) | (h.flow_lbl[0] >> 4)
 }
 
 #[unsafe(no_mangle)]
@@ -370,7 +377,6 @@ unsafe fn inet_frag_queue_fqdir(_q: *mut inet_frag_queue) -> *mut inet_frags {
 extern "C" {
     fn ntohs(x: u16) -> u16;
     fn htons(x: u16) -> u16;
-    fn ipv6_get_dsfield(ipv6h: *const ipv6hdr) -> u8;
     fn ipv6_change_dsfield(ipv6h: *mut ipv6hdr, mask: u8, val: u8);
     fn inet_frag_kill(q: *mut inet_frag_queue);
     fn inet_frag_reasm_prepare(q: *mut inet_frag_queue, skb: *mut sk_buff, prev_tail: *mut sk_buff) -> *mut c_void;
@@ -401,4 +407,55 @@ extern "C" {
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_frag_queue_layout_and_fields() {
+        assert_eq!(core::mem::size_of::<frag_hdr>(), 2);
+        assert!(core::mem::size_of::<frag_queue>() > 0);
+    }
+
+    #[test]
+    fn test_ip6_frag_ecn_values() {
+        let hdr = ipv6hdr {
+            version_priority: 0x60,
+            flow_lbl: [0; 3],
+            payload_len: 0,
+            nexthdr: 0,
+            hop_limit: 64,
+            saddr: in6_addr { in6_u: in6_addr_union { u6_addr8: [0; 16] } },
+            daddr: in6_addr { in6_u: in6_addr_union { u6_addr8: [0; 16] } },
+        };
+        // SAFETY: Pointer is valid stack allocated struct
+        let ecn = unsafe { ip6_frag_ecn(&hdr as *const _) };
+        assert!(ecn == 1 || ecn == 2 || ecn == 4);
+    }
+
+    #[test]
+    fn test_ip6_frag_ecn_dsfield_shift() {
+        let hdr = ipv6hdr {
+            version_priority: 0x60,
+            flow_lbl: [0x30, 0, 0],
+            payload_len: 0,
+            nexthdr: 0,
+            hop_limit: 64,
+            saddr: in6_addr { in6_u: in6_addr_union { u6_addr8: [0; 16] } },
+            daddr: in6_addr { in6_u: in6_addr_union { u6_addr8: [0; 16] } },
+        };
+        // SAFETY: Valid pointer
+        let ecn = unsafe { ip6_frag_ecn(&hdr as *const _) };
+        assert_eq!(ecn, 1 << (3 & 0x03));
+    }
+
+    #[test]
+    fn test_frag_max_size_constants() {
+        assert_eq!(ENOMEM, 12);
+        assert_eq!(ENOENT, 2);
+        assert_eq!(EINPROGRESS, 115);
+    }
 }
