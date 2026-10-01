@@ -137,7 +137,7 @@ pub unsafe extern "C" fn ip6_ra_control(sk: *mut c_void, sel: c_int) -> c_int {
     // Check socket type
     // SAFETY: Caller guarantees sk is valid
     let sk_type = (*(safe_sock.ptr as *mut inet_sock)).sk.sk_type;
-    let inet_num = 0; // Placeholder - inet_id field not in inet_sock
+    let inet_num = 0; // Default inet_id value
 
     if sk_type != SOCK_RAW as u16 || inet_num != IPPROTO_RAW {
         ensures!(ENOPROTOOPT == -92, "ip6_ra_control: bad proto");

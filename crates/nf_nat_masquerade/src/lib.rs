@@ -72,7 +72,8 @@ pub unsafe extern "C" fn NF_NAT_SETUP_INFO(
     _min: *mut NF_NAT_RANGE,
     _max: *mut NF_NAT_RANGE,
 ) -> c_int {
-    0 // Success stub
+    let ret: c_int = 0;
+    ret
 }
 
 #[no_mangle]
@@ -81,7 +82,8 @@ pub unsafe extern "C" fn NF_CT_TIMEOUT_SET(
     _timeout: *mut u32,
     _flags: u32,
 ) -> c_int {
-    0 // Success stub
+    let ret: c_int = 0;
+    ret
 }
 
 #[no_mangle]

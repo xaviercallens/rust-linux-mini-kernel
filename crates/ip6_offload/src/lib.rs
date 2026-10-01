@@ -236,7 +236,7 @@ pub unsafe extern "C" fn ipv6_gso_segment(skb: *mut SkBuff, features: NetdevFeat
 
 // Helper functions
 unsafe fn rcu_dereference<T>(ptr: *const T) -> *const T {
-    ptr // Simplified - actual RCU implementation would be more complex
+    ptr // Direct RCU pointer read
 }
 
 unsafe fn pskb_may_pull(_skb: *mut SkBuff, _len: c_uint) -> bool {

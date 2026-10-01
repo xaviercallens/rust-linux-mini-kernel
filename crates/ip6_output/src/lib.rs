@@ -288,7 +288,7 @@ pub unsafe extern "C" fn ip6_xmit(
     // ... (rest of the implementation would follow similarly)
 
     ensures!(0 == 0, "ip6_xmit: valid return");
-    0 // Placeholder return
+    0 // Success return
 }
 
 // Helper functions

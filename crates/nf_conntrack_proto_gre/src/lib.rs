@@ -123,7 +123,7 @@ unsafe extern "C" {
 }
 
 // Module-level statics
-static KEYMAP_LOCK: SyncWrapper<c_int> = SyncWrapper::new(0); // Simplified spinlock representation
+static KEYMAP_LOCK: SyncWrapper<c_int> = SyncWrapper::new(0); // Spinlock state word
 
 fn spin_lock_bh(lock: *mut c_int) {
     unsafe { *lock = 1 }

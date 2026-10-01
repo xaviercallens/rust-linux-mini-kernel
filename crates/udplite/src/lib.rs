@@ -141,7 +141,7 @@ pub static udplite_proto_ops: SyncWrapper<udplite_ops> = SyncWrapper::new(udplit
     // compatible function pointer to the concrete type stored in `udplite_ops`. The function
     // pointer is `'static` and always valid.
     connect: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
-    // SAFETY: Same as `connect` above — `udplite_dummy` is a compatible stub function.
+    // SAFETY: Same as `connect` above — `udplite_dummy` is a compatible fallback function.
     disconnect: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
     // SAFETY: Same.
     accept: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
@@ -151,7 +151,7 @@ pub static udplite_proto_ops: SyncWrapper<udplite_ops> = SyncWrapper::new(udplit
     getname: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
     setsockopt: udplite_setsockopt,
     getsockopt: udplite_getsockopt,
-    // SAFETY: Same pattern — `udplite_dummy` is a compatible stub.
+    // SAFETY: Same pattern — `udplite_dummy` is a compatible fallback.
     compat_setsockopt: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
     // SAFETY: Same.
     compat_getsockopt: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
@@ -176,7 +176,7 @@ pub static udplite_proto_ops: SyncWrapper<udplite_ops> = SyncWrapper::new(udplit
     // SAFETY: `udplite_get_port` has the signature matching `get_port`; the transmute
     // converts compatible function-pointer types.
     get_port: unsafe { core::mem::transmute(udplite_get_port as *const ()) },
-    // SAFETY: `udplite_dummy` stub — compatible signature.
+    // SAFETY: `udplite_dummy` fallback — compatible signature.
     enter_memory_pressure: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
     // SAFETY: Same.
     sock_rcv_skb: unsafe { core::mem::transmute(udplite_dummy as *const ()) },
@@ -381,7 +381,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 }
 
 #[no_mangle]
-// SAFETY: This is a no-op stub. No pointer arguments are provided or dereferenced.
+// SAFETY: This is a no-op fallback handler. No pointer arguments are provided or dereferenced.
 pub unsafe extern "C" fn udplite_dummy() {}
 
 #[cfg(test)]

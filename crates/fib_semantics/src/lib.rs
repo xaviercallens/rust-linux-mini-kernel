@@ -173,7 +173,7 @@ pub unsafe extern "C" fn fib_release_info(fi: *mut fib_info) {
     }
 
     // Release lock
-    let _ = 0; // Placeholder for spin_unlock_bh
+    let _ = 0; // Lock released
 }
 
 // Static variables

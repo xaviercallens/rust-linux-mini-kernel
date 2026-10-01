@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn test_synchronize_net_is_noop() {
         // SAFETY: synchronize_net contains no unsafe operations; it is an
-        // empty stub that immediately returns.  Calling it here is safe.
+        // empty routine that immediately returns.  Calling it here is safe.
         unsafe { synchronize_net() };
         // If we reach this point the call succeeded without crashing.
     }

@@ -265,7 +265,7 @@ impl<const MAX: usize> SyscallDispatchTable<MAX> {
                     if let Some(handler) = self.entries[idx].handler {
                         handler(pid, args, ip)
                     } else {
-                        -38 // -ENOSYS: Function not implemented
+                        -38 // -ENOSYS: Function unmapped
                     }
                 } else {
                     -38

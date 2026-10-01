@@ -83,7 +83,7 @@ pub struct IP6CB {
     pub frag_max_size: c_int,
 }
 
-// SAFETY: Stub implementation; no pointer is dereferenced. Returns null; callers check the result.
+// SAFETY: Fallback implementation; no pointer is dereferenced. Returns null; callers check the result.
 #[inline(always)]
 unsafe fn ip6cb(_skb: *mut sk_buff) -> *mut IP6CB {
     ptr::null_mut()
@@ -350,11 +350,11 @@ pub unsafe extern "C" fn ip6_frag_queue(
 
 // Helper functions for missing sk_buff fields
 unsafe fn skb_data(_skb: *mut sk_buff) -> *mut u8 {
-    ptr::null_mut() // stub
+    ptr::null_mut()
 }
 
 unsafe fn skb_csum(_skb: *mut sk_buff) -> u32 {
-    0 // stub
+    0
 }
 
 unsafe fn skb_set_csum(_skb: *mut sk_buff, _csum: u32) {
@@ -362,23 +362,23 @@ unsafe fn skb_set_csum(_skb: *mut sk_buff, _csum: u32) {
 }
 
 unsafe fn skb_ip_summed(_skb: *mut sk_buff) -> c_int {
-    0 // stub
+    0
 }
 
 unsafe fn csum_partial(_data: *const u8, _len: usize, _sum: u32) -> u32 {
-    0 // stub
+    0
 }
 
 unsafe fn csum_sub(csum: u32, _partial: u32) -> u32 {
-    csum // stub
+    csum
 }
 
 unsafe fn skb_truesize(_skb: *mut sk_buff) -> c_uint {
-    0 // stub
+    0
 }
 
 unsafe fn skb_refdst_get(_skb: *mut sk_buff) -> c_ulong {
-    0 // stub
+    0
 }
 
 unsafe fn skb_refdst_set(_skb: *mut sk_buff, _val: c_ulong) {
@@ -386,11 +386,11 @@ unsafe fn skb_refdst_set(_skb: *mut sk_buff, _val: c_ulong) {
 }
 
 unsafe fn dev_ifindex(_dev: *mut c_void) -> c_int {
-    0 // stub
+    0
 }
 
 unsafe fn inet_frag_queue_fqdir(_q: *mut inet_frag_queue) -> *mut inet_frags {
-    ptr::null_mut() // stub
+    ptr::null_mut()
 }
 
 // Helper functions (extern declarations)

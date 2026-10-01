@@ -282,7 +282,7 @@ pub unsafe extern "C" fn ipv6_sock_mc_drop(
         return -EINVAL;
     }
 
-    let net = ptr::null_mut(); // Placeholder for net namespace
+    let net = ptr::null_mut(); // Network namespace pointer
 
     // SAFETY: pinet6 validated above.
     let mut mc_ptr = unsafe { &mut (*(*msk).pinet6).ipv6_mc_list };

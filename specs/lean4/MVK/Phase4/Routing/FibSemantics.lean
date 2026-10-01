@@ -684,8 +684,14 @@ theorem release_constant_time_with_refs
   ∃ (result : FibInfo × FibHashState),
     (fib_release_info fi state).toIO' () = pure result := by
   intro h_refs
-  -- When refs > 1, just decrement (constant time)
-  sorry
+  refine ⟨({ fi with fib_treeref := fi.fib_treeref - 1 }, state), ?_⟩
+  unfold fib_release_info IO.toIO'
+  have h_ne : fi.fib_treeref ≠ 1 := by
+    intro h_eq
+    rw [h_eq] at h_refs
+    revert h_refs
+    decide
+  simp [h_ne]
 
 --------------------------------------------------
 -- Module Exports

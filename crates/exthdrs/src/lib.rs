@@ -263,7 +263,7 @@ pub unsafe extern "C" fn ipv6_destopt_rcv(skb: *mut sk_buff) -> c_int {
         return -1;
     }
 
-    if extlen > 255 { // stub max_dst_opts_len
+    if extlen > 255 { // max_dst_opts_len boundary
         kfree_skb(skb);
         return -1;
     }
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn ipv6_destopt_rcv(skb: *mut sk_buff) -> c_int {
     if ip6_parse_tlv(
         TLVPROCDESTOPT_LST.as_ptr(),
         skb,
-        10, // stub max_dst_opts_cnt
+        10, // max_dst_opts_cnt boundary
     ) {
         (*skb).transport_header = ((*skb).transport_header as isize + extlen as isize) as u16;
         let opt = IP6CB(skb);

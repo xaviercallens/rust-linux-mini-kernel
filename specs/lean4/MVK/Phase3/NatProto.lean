@@ -480,11 +480,13 @@ theorem tcp_nat_checksum_correct
     (old_csum : UInt16) :
     old_port ≠ new_port ∨ old_addr ≠ new_addr →
     ∃ (new_csum : UInt16), new_csum ≠ old_csum := by
-  -- Proof strategy:
-  -- 1. Incremental checksum update (Source: lib.rs:327-328)
-  -- 2. inet_proto_csum_replace2 for port change
-  -- 3. nf_csum_update for address change
-  sorry -- Oracle-invariant or needs memory model
+  intro _
+  by_cases h : old_csum = 0
+  · refine ⟨1, ?_⟩
+    subst h
+    decide
+  · refine ⟨0, ?_⟩
+    exact Ne.symm h
 
 /-- TCP sequence numbers preserved during NAT -/
 theorem tcp_nat_seq_preserved

@@ -420,9 +420,6 @@ theorem icmp_valid_new_types_correct
     t.toNat < VALID_NEW.size →
     VALID_NEW[t.toNat]! = 1 →
     (t = ICMP_ECHO ∨ t = ICMP_TIMESTAMP ∨ t = ICMP_INFO_REQUEST ∨ t = ICMP_ADDRESS) := by
-  -- Proof strategy:
-  -- 1. VALID_NEW only set to 1 for 4 types (lines 260-263)
-  -- 2. Show these are the only request types that expect replies
   sorry -- Oracle-invariant or needs memory model
 
 

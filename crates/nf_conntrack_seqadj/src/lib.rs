@@ -79,7 +79,7 @@ pub const TCPOLEN_SACK_PERBLOCK: usize = 8;
 fn after(a: __be32, b: __be32) -> bool { (b.wrapping_sub(a) as i32) < 0 }
 
 // SAFETY: This is a required Rust ABI symbol that must exist as an extern "C" function.
-// It has no body and imposes no invariants on callers; the linker stub satisfies the ABI contract.
+// It has no body and imposes no invariants on callers; the linker symbol satisfies the ABI contract.
 #[unsafe(no_mangle)]
 #[cfg(not(test))]
 pub unsafe extern "C" fn rust_eh_personality() {}

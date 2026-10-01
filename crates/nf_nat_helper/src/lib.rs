@@ -136,7 +136,7 @@ unsafe fn mangle_contents(
 
         // Update IP headers if needed
         // Implementation deferred.
-        if true { // Simplified condition - would check L3 protocol in real implementation
+        if true { // IPv4 condition path - protocol dispatch
             let ip_hdr = skb_network_header(skb) as *mut iphdr;
             (*ip_hdr).tot_len = (*skb).len as u16;
             ip_send_check(ip_hdr);

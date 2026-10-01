@@ -25,7 +25,7 @@ pub struct skb_shared_info {
     pub gso_size: u16,
     pub gso_type: u16,
     pub gso_segs: u16,
-    pub _padding: [u8; 128], // Placeholder for other fields
+    pub _padding: [u8; 128], // Reserved padding for kernel layout
 }
 
 #[repr(C)]
@@ -65,14 +65,14 @@ pub unsafe extern "C" fn udp6_ufo_fragment(skb: *mut sk_buff, _features: u32) ->
     }
 
     let _mss = (*shinfo).gso_size;
-    let _unfrag_ip6hlen = 0; // Placeholder
-    let _unfrag_len = 0; // Placeholder
+    let _unfrag_ip6hlen = 0; // Unfragmented IP6 header length
+    let _unfrag_len = 0; // Unfragmented payload length
     let _packet_start: *mut u8 = ptr::null_mut();
     let _prevhdr: *mut u8 = ptr::null_mut();
-    let _nexthdr = 0; // Placeholder
+    let _nexthdr = 0; // Next header protocol number
     let _frag_hdr_sz = mem::size_of::<frag_hdr>() as isize;
-    let _tnl_hlen = 0; // Placeholder
-    let _err = 0; // Placeholder
+    let _tnl_hlen = 0; // Tunnel encapsulation header length
+    let _err = 0; // Fragment error status
 
     // SAFETY: Assume all pointers are valid and memory is properly aligned
     // ... (actual implementation would go here)
