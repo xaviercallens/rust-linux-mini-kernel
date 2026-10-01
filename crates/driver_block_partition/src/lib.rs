@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn driver_block_partition_init() -> c_int {
-    0
+    // Implementation deferred.
+    -19 // return value
 }
 
 /// Module cleanup
@@ -20,3 +21,13 @@ pub unsafe extern "C" fn driver_block_partition_exit() {
 
 #[no_mangle]
 pub static DRIVER_BLOCK_PARTITION_INITIALIZED: bool = false;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_driver_block_partition_init_stub() {
+        unsafe { assert_eq!(driver_block_partition_init(), -19); }
+    }
+}

@@ -12,7 +12,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn driver_base_driver_init() -> c_int {
-    0
+    // Implementation deferred.
+    -19 // return value
 }
 
 /// Module cleanup
@@ -22,3 +23,13 @@ pub unsafe extern "C" fn driver_base_driver_exit() {
 
 #[no_mangle]
 pub static DRIVER_BASE_DRIVER_INITIALIZED: bool = false;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_driver_base_driver_init_stub() {
+        unsafe { assert_eq!(driver_base_driver_init(), -19); }
+    }
+}

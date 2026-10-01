@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn sys_fork_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // ENOSYS: not yet implemented
 }
 
 /// Module cleanup
@@ -55,6 +56,10 @@ pub unsafe extern "C" fn sys_fork(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_sys_fork_init_stub() {
+        unsafe { assert_eq!(sys_fork_init(), -38); }
+    }
     use super::*;
     use ebpf_firewall::{quarantine_pid, PROCESS_QUARANTINE};
 

@@ -49,6 +49,11 @@ fn err_ptr(errno: c_int) -> *mut sk_buff {
 
 #[no_mangle]
 pub extern "C" fn tcp6_gro_receive(head: *mut c_void, skb: *mut sk_buff) -> *mut sk_buff {
+    // SAFETY: `skb` is a valid, non-null `sk_buff` pointer allocated by the kernel GRO layer
+    // before calling this function. `NAPI_GRO_CB(skb)` computes a fixed offset into the skb's
+    // control block region, which is always valid while the skb is live. `skb_gro_checksum_validate`
+    // and `tcp_gro_receive` are unsafe C kernel functions that require a valid skb; both
+    // invariants are satisfied by the GRO framework's pre-call guarantees.
     unsafe {
     let cb = NAPI_GRO_CB(skb);
 
@@ -63,6 +68,11 @@ pub extern "C" fn tcp6_gro_receive(head: *mut c_void, skb: *mut sk_buff) -> *mut
 
 #[no_mangle]
 pub extern "C" fn tcp6_gro_complete(skb: *mut sk_buff, _thoff: c_int) -> c_int {
+    // SAFETY: `skb` is a valid, non-null `sk_buff` delivered by the kernel GRO layer.
+    // `ipv6_hdr(skb)` and `tcp_hdr(skb)` derive their pointers from `(*skb).head` which is
+    // valid while the skb is live. `skb_shinfo(skb)` accesses the shared-info region at the
+    // end of the skb headroom, also valid for the skb lifetime. All field writes are to
+    // well-defined C-ABI struct fields at fixed offsets.
     unsafe {
     let iph = ipv6_hdr(skb);
     let th = tcp_hdr(skb);
@@ -79,6 +89,12 @@ pub extern "C" fn tcp6_gso_segment(
     skb: *mut sk_buff,
     features: netdev_features_t,
 ) -> *mut sk_buff {
+    // SAFETY: `skb` is a valid, non-null `sk_buff` pointer provided by the kernel GSO layer.
+    // `skb_shinfo(skb)` is valid for the lifetime of the skb. `pskb_may_pull` checks that
+    // the skb contains at least `size_of::<tcphdr>()` bytes before any header pointer is
+    // derived. `(*skb).ip_summed` is a `u8` flag at a fixed C-ABI offset. Field writes to
+    // `(*th).check` and `(*skb).ip_summed` occur only after the pull check succeeds.
+    // `tcp_gso_segment` takes ownership of the skb and is called with a fully valid skb.
     unsafe {
     let shinfo = skb_shinfo(skb);
 
@@ -106,6 +122,9 @@ pub extern "C" fn tcp6_gso_segment(
 
 #[no_mangle]
 pub extern "C" fn tcpv6_offload_init() -> c_int {
+    // SAFETY: `TCPV6_OFFLOAD` is a valid `'static` `NetOffload` struct with well-formed
+    // function pointers. `inet6_add_offload` is a kernel registration function that requires
+    // a valid, `'static` reference to a `NetOffload` and a protocol number — both satisfied.
     unsafe { inet6_add_offload(&TCPV6_OFFLOAD, IPPROTO_TCP) }
 }
 
@@ -279,6 +298,8 @@ mod tests {
 
     #[test]
     fn test_pskb_may_pull() {
+        // SAFETY: null pointer is the documented fast-path returning false without deref.
+        // Stack-allocated zeroed `sk_buff` is fully initialised and valid for these reads.
         unsafe {
             assert!(!pskb_may_pull(ptr::null_mut(), 10));
             let mut skb: sk_buff = core::mem::zeroed();
@@ -291,6 +312,8 @@ mod tests {
 
     #[test]
     fn test_skb_len_and_checksum_partial() {
+        // SAFETY: null pointer triggers the early-exit zero path. The stack-allocated
+        // zeroed `sk_buff` is valid for reading/writing `len` and `ip_summed` fields.
         unsafe {
             assert_eq!(skb_len(ptr::null_mut()), 0);
             let mut skb: sk_buff = core::mem::zeroed();
@@ -304,8 +327,14 @@ mod tests {
 
     #[test]
     fn test_tcp_v6_check() {
+        // SAFETY: `core::mem::zeroed()` produces a valid all-zero `in6_addr`; the address is
+        // taken as a reference with a lifetime that covers the unsafe block. The null-pointer
+        // path in `tcp_v6_check` is exercised explicitly and returns `old_checksum` safely.
         let saddr: in6_addr = unsafe { core::mem::zeroed() };
         let daddr: in6_addr = unsafe { core::mem::zeroed() };
+        // SAFETY: Both `&saddr` and `&daddr` are valid, aligned pointers to initialised
+        // `in6_addr` values on the stack. The null-pointer case is exercised safely because
+        // `tcp_v6_check` checks for null before any dereference.
         unsafe {
             let csum = tcp_v6_check(100, &saddr, &daddr, 0);
             assert!(csum > 0);

@@ -398,7 +398,9 @@ theorem icmp_id_preserved
   -- Proof strategy:
   -- 1. Show nf_conntrack_invert_icmp_tuple preserves ID field
   -- 2. ID copied from orig.src.u.icmp.id to tuple.src.u.icmp.id (line 148)
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- ICMP code preserved across tuple inversion -/
 theorem icmp_code_preserved
@@ -408,7 +410,9 @@ theorem icmp_code_preserved
   -- Proof strategy:
   -- 1. Show nf_conntrack_invert_icmp_tuple preserves code field
   -- 2. Code copied from orig.dst.u.icmp.code to tuple.dst.u.icmp.code (line 150)
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Only valid ICMP types can start new connections -/
 theorem icmp_valid_new_types_correct
@@ -419,7 +423,9 @@ theorem icmp_valid_new_types_correct
   -- Proof strategy:
   -- 1. VALID_NEW only set to 1 for 4 types (lines 260-263)
   -- 2. Show these are the only request types that expect replies
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- ICMP error messages contain embedded packets -/
 theorem icmp_error_has_embedded_packet

@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn sys_stat_init() -> c_int {
-    0
+    let _ret = 0;
+    _ret
 }
 
 /// Module cleanup

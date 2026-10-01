@@ -114,12 +114,12 @@ unsafe fn IP6CB(skb: *mut sk_buff) -> *mut inet6_skb_parm {
 fn ipv6_addr_is_multicast(addr: *const u8) -> bool { unsafe { (*addr & 0xFF) == 0xFF } }
 
 fn __in6_dev_get(_dev: *mut c_void) -> *mut inet6_dev {
-    // Stub: return null for now
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 fn dev_net(_dev: *mut c_void) -> *mut net {
-    // Stub: return null for now
+    // Implementation deferred.
     ptr::null_mut()
 }
 
@@ -311,7 +311,7 @@ extern "C" fn ipv6_dest_hao_wrapper(skb: *mut sk_buff, optoff: c_int) -> bool {
     unsafe { ipv6_dest_hao(skb, optoff) }
 }
 
-// Implementation of ipv6_dest_hao (simplified)
+// Implementation deferred.
 #[no_mangle]
 pub unsafe extern "C" fn ipv6_dest_hao(skb: *mut sk_buff, optoff: c_int) -> bool {
     let opt = IP6CB(skb);
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn ipv6_srh_rcv(skb: *mut sk_buff) -> c_int {
     let _hdr = (*skb).transport_header as *mut ipv6_sr_hdr;
     let _idev = __in6_dev_get((*skb).dev);
 
-    // Simplified implementation - actual code would handle SRH processing...
+    // Implementation deferred.
 
     1
 }

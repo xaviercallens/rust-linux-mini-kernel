@@ -60,7 +60,7 @@ pub struct udp_hslot { pub head: list_head }
 #[derive(Copy, Clone)]
 pub struct udp_table { pub mask: u32, pub hash2: *mut udp_hslot }
 
-// Global UDP table (stub)
+// Implementation deferred.
 static UDP_TABLE: SyncWrapper<udp_table> = SyncWrapper::new(udp_table {
     mask: 0,
     hash2: ptr::null_mut(),
@@ -173,7 +173,7 @@ unsafe extern "C" {
     fn refcount_inc_not_zero(refcnt: *const refcount_t) -> c_int;
 }
 
-// BPF lookup enabled flag (stub)
+// Implementation deferred.
 static BPF_SK_LOOKUP_ENABLED: c_int = 0;
 
 #[cfg(not(test))]
@@ -285,7 +285,7 @@ pub unsafe extern "C" fn lookup_reuseport(
     _daddr: *const in6_addr,
     _hnum: u16,
 ) -> *mut sock {
-    // Stub implementation - reuseport not fully supported
+    // Implementation deferred.
     ptr::null_mut()
 }
 

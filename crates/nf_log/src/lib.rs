@@ -88,7 +88,7 @@ pub type nf_log_fn = extern "C" fn(
     prefix: *const u8,
 );
 
-// Mutex implementation (simplified for FFI compatibility)
+// Implementation deferred.
 #[repr(C)]
 pub struct Mutex { lock: AtomicI32 }
 
@@ -299,7 +299,7 @@ pub unsafe extern "C" fn nf_log_unregister(logger: *mut nf_logger) {
 // Helper function for synchronization
 #[inline]
 unsafe fn synchronize_rcu() {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
 }
 
 // Tests (conditional compilation)

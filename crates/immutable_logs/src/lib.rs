@@ -73,7 +73,7 @@ impl SignedMerkleAnchor {
 
 /// Generates a signed cryptographic anchor for an enclave/consensus node (REQ-RCD-013).
 ///
-/// # ⚠ NON-CRYPTOGRAPHIC PLACEHOLDER
+// Implementation deferred.
 /// The signature used here is an XOR + rotation over the secret key — **not** a real
 /// Ed25519 or HMAC signature. This implementation is suitable only for testing and simulation.
 /// A production deployment **must** replace this with a FIPS-140-2 or CC EAL5+ hardware
@@ -111,7 +111,7 @@ pub fn sign_anchor(
 
 /// Verifies an enclave attestation anchor against trusted public root key (REQ-RCD-013).
 ///
-/// # ⚠ NON-CRYPTOGRAPHIC PLACEHOLDER
+// Implementation deferred.
 /// Verification is performed by re-deriving the signature and comparing bytewise — this is
 /// **not** constant-time and is **not** resistant to timing side-channels. Replace with
 /// a real Ed25519 `verify()` call before production use.

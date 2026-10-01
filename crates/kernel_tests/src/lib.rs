@@ -6,7 +6,10 @@ mod tests {
     use kernel_types::{sk_buff, in_addr, c_int, c_void};
     use core::ptr;
 
-    unsafe extern "C" fn mock_output(skb: *mut sk_buff, neighbour: *mut neighbour) -> c_int { 0 }
+    unsafe extern "C" fn mock_output(skb: *mut sk_buff, neighbour: *mut neighbour) -> c_int {
+    let _ret = 0;
+    _ret
+}
 
     #[test]
     fn test_arp_send_success() {

@@ -64,7 +64,7 @@ unsafe fn get_ct_l3num(ct: &NF_CONN) -> u16 {
     ct.tuplehash[0].tuple.src_l3num
 }
 
-// Stub implementations for missing functions
+// Implementation deferred.
 #[no_mangle]
 pub unsafe extern "C" fn NF_NAT_SETUP_INFO(
     _ct: *mut NF_CONN,

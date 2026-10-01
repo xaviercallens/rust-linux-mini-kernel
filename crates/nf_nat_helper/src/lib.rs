@@ -135,7 +135,7 @@ unsafe fn mangle_contents(
         }
 
         // Update IP headers if needed
-        // Note: nfct field access simplified for FFI compatibility
+        // Implementation deferred.
         if true { // Simplified condition - would check L3 protocol in real implementation
             let ip_hdr = skb_network_header(skb) as *mut iphdr;
             (*ip_hdr).tot_len = (*skb).len as u16;
@@ -321,7 +321,7 @@ pub unsafe extern "C" fn NF_NAT_FOLLOW_MASTER(ct: *mut nf_conn, exp: *mut NF_CON
         return;
     }
 
-    // Setup source NAT (simplified - in real implementation would extract IPs from master)
+    // Implementation deferred.
     let mut range = NF_NAT_RANGE2 {
         flags: 1, // NF_NAT_RANGE_MAP_IPS
         min_addr: 0,
@@ -345,7 +345,7 @@ extern "C" {
     fn nf_nat_setup_info(ct: *mut nf_conn, range: *mut NF_NAT_RANGE2, manip: c_int);
 }
 
-// Dummy implementation for ip_send_check (simplified)
+// Implementation deferred.
 unsafe fn ip_send_check(_ip_hdr: *mut iphdr) {
     // In real implementation, this would calculate IP checksum
 }

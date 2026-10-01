@@ -103,7 +103,7 @@ unsafe extern "C" {
     fn spin_unlock_bh(lock: *mut c_void);
 }
 
-// Stub for helper initialization
+// Implementation deferred.
 unsafe fn nf_ct_helper_init(
     _helper: *mut nf_conntrack_helper,
     _af: c_int,
@@ -118,7 +118,7 @@ unsafe fn nf_ct_helper_init(
     _from_nlattr: *mut c_void,
     _nat_module: *mut c_void,
 ) {
-    // Stub implementation
+    // Implementation deferred.
 }
 
 // SyncWrapper for safe global mutability

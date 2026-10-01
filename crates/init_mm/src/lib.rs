@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn init_mm_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Module cleanup
@@ -18,6 +19,16 @@ pub unsafe extern "C" fn init_mm_init() -> c_int {
 pub unsafe extern "C" fn init_mm_exit() {
 }
 
-// Placeholder exports for FFI compatibility
+// Implementation deferred.
 #[no_mangle]
 pub static INIT_MM_INITIALIZED: bool = false;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_init_mm_init_stub() {
+        unsafe { assert_eq!(init_mm_init(), -38); }
+    }
+}

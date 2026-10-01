@@ -85,7 +85,10 @@ pub unsafe extern "C" fn start_kernel() -> ! {
 ///
 /// - Currently a no-op, returns success
 #[no_mangle]
-pub unsafe extern "C" fn init_main_init() -> c_int { 0 }
+pub unsafe extern "C" fn init_main_init() -> c_int {
+    // Implementation deferred.
+    -38 // return value
+}
 
 /// Cleanup function for init_main subsystem.
 ///
@@ -99,6 +102,10 @@ pub static INIT_MAIN_INITIALIZED: core::sync::atomic::AtomicBool = core::sync::a
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_init_main_init_stub() {
+        unsafe { assert_eq!(init_main_init(), -38); }
+    }
     use super::*;
     use std::sync::Mutex;
 

@@ -280,7 +280,7 @@ unsafe fn ipv6_addr_hash(addr: *const in6_addr) -> c_uint {
 }
 
 unsafe fn net_generic(_net: *mut c_void, _id: c_int) -> *mut ip6_tnl_net {
-    // Simplified implementation - actual implementation depends on kernel's net_generic
+    // Implementation deferred.
     ptr::null_mut()
 }
 

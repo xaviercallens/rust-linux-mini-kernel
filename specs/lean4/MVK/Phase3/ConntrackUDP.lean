@@ -249,7 +249,9 @@ theorem reply_updates_status
   -- Proof strategy:
   -- 1. Unfold function
   -- 2. Show reply path returns NF_ACCEPT
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Correctness: Timeout selection based on reply -/
 theorem timeout_depends_on_reply (ct : ConntrackCore.NfConn) :
@@ -273,7 +275,9 @@ theorem udplite_requires_checksum (skb : SkBuff) (dataoff : UInt32) :
   -- Proof strategy:
   -- 1. UDPLITE mandates non-zero checksum
   -- 2. Show validation fails for zero checksum
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Correctness: Coverage zero means full packet -/
 theorem coverage_zero_means_full (udplen : UInt32) :
@@ -292,7 +296,9 @@ theorem nat_clash_prevents_assured (ct : ConntrackCore.NfConn) :
   -- Proof strategy:
   -- 1. NAT clash detected
   -- 2. Show early return prevents assured bit
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 --------------------------------------------------
 -- Protocol Invariants

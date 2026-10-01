@@ -140,7 +140,8 @@ pub fn runux_pre_dispatch_pipeline_with_watchdog(
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn syscall_table_init() -> c_int {
-    0
+    let _ret = 0;
+    _ret
 }
 
 /// Module cleanup

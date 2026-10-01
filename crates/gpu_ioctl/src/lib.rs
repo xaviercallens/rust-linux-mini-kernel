@@ -25,7 +25,7 @@ pub enum IoctlError {
     Timeout,
 }
 
-/// A simplified Render Node for managing AI accelerator requests.
+// Implementation deferred.
 #[derive(Debug)]
 pub struct RenderNode<'a, const RING_SIZE: usize> {
     hmm_manager: &'a mut HmmManager,

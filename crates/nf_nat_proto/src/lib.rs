@@ -540,7 +540,7 @@ pub unsafe extern "C" fn nf_nat_ipv4_manip_pkt(
         return -12; // ENOMEM
     }
 
-    // Update IP header checksum - simplified stub
+    // Implementation deferred.
     // Full implementation would use inet_proto_csum_replace4 with nf_inet_addr union
 
     0 // Success

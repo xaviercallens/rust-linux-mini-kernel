@@ -433,6 +433,113 @@ pub unsafe extern "C" fn module_exit() {
 // Constants for ICMPv6
 pub const ICMPV6_DEST_UNREACH: c_int = 3; pub const ICMPV6_PORT_UNREACH: c_int = 4;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -----------------------------------------------------------------------
+    // Test 1: Error-code constants match their canonical Linux kernel values.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_error_code_constants() {
+        assert_eq!(EINVAL, -22, "EINVAL must be -22");
+        assert_eq!(ENOMEM, -12, "ENOMEM must be -12");
+        assert_eq!(EEXIST, -17, "EEXIST must be -17");
+        assert_eq!(ENOENT, -2,  "ENOENT must be -2");
+        assert_eq!(EAGAIN, -11, "EAGAIN must be -11");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 2: Address-family constants match canonical Linux values.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_address_family_constants() {
+        assert_eq!(AF_INET6, 10, "AF_INET6 must be 10");
+        assert_eq!(AF_INET,  2,  "AF_INET must be 2");
+        assert_eq!(AF_MPLS,  25, "AF_MPLS must be 25");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 3: IP protocol number constants match canonical Linux values.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_ipproto_constants() {
+        assert_eq!(IPPROTO_IPV6, 41,  "IPPROTO_IPV6 must be 41");
+        assert_eq!(IPPROTO_IPIP, 4,   "IPPROTO_IPIP must be 4");
+        assert_eq!(IPPROTO_MPLS, 137, "IPPROTO_MPLS must be 137");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 4: ICMPv6 constants and inet6 protocol flag bitmasks.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_icmpv6_and_proto_flag_constants() {
+        assert_eq!(ICMPV6_DEST_UNREACH,  3, "ICMPV6_DEST_UNREACH must be 3");
+        assert_eq!(ICMPV6_PORT_UNREACH,  4, "ICMPV6_PORT_UNREACH must be 4");
+        // INET6_PROTO_NOPOLICY = 1 << 0 = 1, INET6_PROTO_FINAL = 1 << 1 = 2
+        assert_eq!(INET6_PROTO_NOPOLICY, 1, "INET6_PROTO_NOPOLICY must be 1");
+        assert_eq!(INET6_PROTO_FINAL,    2, "INET6_PROTO_FINAL must be 2");
+        // Combined flags used on all three protocol descriptors
+        let combined = INET6_PROTO_NOPOLICY | INET6_PROTO_FINAL;
+        assert_eq!(combined, 3, "combined NOPOLICY|FINAL must be 3");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 5: xfrm6_tunnel_deregister rejects a null handler pointer.
+    //
+    // The function checks `handler.is_null()` before acquiring the mutex,
+    // so this is safe to call even though the global mutex is a null pointer.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_deregister_null_handler_returns_einval() {
+        // SAFETY: We pass a null handler pointer deliberately to exercise the
+        // null-guard at the top of xfrm6_tunnel_deregister.  The function
+        // returns EINVAL immediately, before touching any global state or the
+        // mutex, so this is safe in a single-threaded test context.
+        let ret = unsafe { xfrm6_tunnel_deregister(core::ptr::null_mut(), AF_INET6) };
+        assert_eq!(ret, EINVAL, "null handler must yield EINVAL (-22)");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 6: xfrm6_tunnel_mpls_supported always returns 1 (MPLS enabled).
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_mpls_supported_returns_one() {
+        // SAFETY: xfrm6_tunnel_mpls_supported is a pure function with no
+        // side-effects; it simply returns the compile-time constant 1.
+        let supported = unsafe { xfrm6_tunnel_mpls_supported() };
+        assert_eq!(supported, 1, "xfrm6_tunnel_mpls_supported must return 1");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 7: synchronize_net is a no-op and must not panic or crash.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_synchronize_net_is_noop() {
+        // SAFETY: synchronize_net contains no unsafe operations; it is an
+        // empty stub that immediately returns.  Calling it here is safe.
+        unsafe { synchronize_net() };
+        // If we reach this point the call succeeded without crashing.
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 8: SyncWrapper::new constructs successfully and get_mut returns a
+    //         valid mutable reference to the contained value.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_sync_wrapper_new_and_get_mut() {
+        let wrapper: SyncWrapper<i32> = SyncWrapper::new(42_i32);
+        // SAFETY: The wrapper is stack-allocated, single-threaded, and not
+        // shared across threads in this test.  Exclusive access is guaranteed
+        // by the local scope, so calling get_mut is safe here.
+        let val = unsafe { wrapper.get_mut() };
+        assert_eq!(*val, 42, "SyncWrapper must expose the stored value via get_mut");
+        *val = 100;
+        // SAFETY: Same guarantees as above; still single-threaded and local.
+        assert_eq!(unsafe { *wrapper.get_mut() }, 100, "mutated value must persist");
+    }
+}
+
 #[cfg(not(target_arch = "x86_64"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {

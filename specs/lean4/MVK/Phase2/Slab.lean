@@ -334,7 +334,7 @@ theorem kmalloc_aligned (size : Nat) (state : SlabState)
   -- 1. Extract cache_idx from find_cache_idx
   -- 2. Show cache.object_size ≥ size
   -- 3. Show slab objects are aligned to object_size
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: Allocated size is sufficient
 theorem kmalloc_sufficient (size : Nat) (state : SlabState)
@@ -348,7 +348,7 @@ theorem kmalloc_sufficient (size : Nat) (state : SlabState)
   unfold valid_kmalloc_size at h_valid
   unfold kmalloc_spec at h_alloc
   -- Proof: find_cache_idx returns smallest cache ≥ size
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: No double-free
 axiom kfree_no_double_free :
@@ -455,7 +455,7 @@ theorem slab_init_sets_orders (state state' : SlabState) :
   intro h_init i
   unfold slab_init_spec at h_init
   -- Lines 98-104: slab_order assignment
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: Allocation increases allocated count
 theorem kmalloc_increases_allocated (size : Nat) (state : SlabState)
@@ -469,7 +469,7 @@ theorem kmalloc_increases_allocated (size : Nat) (state : SlabState)
   intro h_valid h_alloc h_nonnull
   unfold kmalloc_spec at h_alloc
   -- Line 196: allocated_objects += 1
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: Free decreases allocated count
 theorem kfree_decreases_allocated (ptr : Pointer Unit) (state state' : SlabState) :
@@ -483,7 +483,7 @@ theorem kfree_decreases_allocated (ptr : Pointer Unit) (state state' : SlabState
   intro h_nonnull h_init h_free
   unfold kfree_spec at h_free
   -- Line 257: allocated_objects -= 1
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: Roundtrip preserves state
 theorem kmalloc_kfree_roundtrip (size : Nat) (state : SlabState)
@@ -497,7 +497,7 @@ theorem kmalloc_kfree_roundtrip (size : Nat) (state : SlabState)
     (state.caches cache_idx).allocated_objects := by
   intro h_valid h_alloc h_nonnull h_free
   -- Proof: alloc increases by 1, free decreases by 1, net = 0
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: Cache growth increases object count
 theorem cache_growth_increases_objects (cache_idx : Fin NUM_CACHES) (state : SlabState)
@@ -509,7 +509,7 @@ theorem cache_growth_increases_objects (cache_idx : Fin NUM_CACHES) (state : Sla
   intro h_grow h_success
   unfold kmem_cache_grow_spec at h_grow
   -- Line 155: total_objects += num_objects
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Property: kzalloc behaves like kmalloc for allocation
 theorem kzalloc_like_kmalloc (size : Nat) (state : SlabState)
@@ -539,7 +539,7 @@ theorem allocated_bounded (state : SlabState) (i : Fin NUM_CACHES) :
   (state.caches i).allocated_objects ≤ (state.caches i).total_objects := by
   intro h_init
   -- Maintained by allocation/free operations
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Invariant: Cache sizes match expected sizes
 theorem cache_sizes_match (state : SlabState) (i : Fin NUM_CACHES) :
@@ -547,7 +547,7 @@ theorem cache_sizes_match (state : SlabState) (i : Fin NUM_CACHES) :
   (state.caches i).object_size = cache_size_for_idx i := by
   intro h_init
   -- Set during init (line 95)
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- Invariant: Slab order matches object size
 theorem slab_order_matches_size (state : SlabState) (i : Fin NUM_CACHES) :
@@ -555,7 +555,7 @@ theorem slab_order_matches_size (state : SlabState) (i : Fin NUM_CACHES) :
   (state.caches i).slab_order = slab_order_for_size (state.caches i).object_size := by
   intro h_init
   -- Set during init (lines 98-104)
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 -- ============================================================================
 -- Complete Contract

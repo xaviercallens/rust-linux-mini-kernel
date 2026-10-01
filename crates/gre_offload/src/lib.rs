@@ -178,7 +178,7 @@ pub extern "C" fn gre_gso_segment(
             let pcsum = (greh as *mut c_void).offset(core::mem::size_of::<gre_base_hdr>() as isize) as *mut u16;
 
             if (*current_skb).ip_summed == CHECKSUM_PARTIAL as u8 {
-                // skb_reset_inner_headers(current_skb); // Not implemented
+                // Implementation deferred.
                 // (*current_skb).encapsulation = 1;
             }
 
@@ -388,13 +388,13 @@ pub unsafe extern "C" fn gre_offload_init() -> c_int {
 
 #[inline]
 unsafe fn skb_shinfo(skb: *mut sk_buff) -> *mut skb_shared_info {
-    // Simplified implementation
+    // Implementation deferred.
     (skb as *mut c_void).offset(128) as *mut skb_shared_info
 }
 
 #[inline]
 unsafe fn skb_set_inner_mac_header(_skb: *mut sk_buff, _offset: c_int) {
-    // Simplified implementation
+    // Implementation deferred.
 }
 
 #[repr(C)]
@@ -416,7 +416,7 @@ struct NAPI_GRO_CB {
 
 #[inline]
 unsafe fn napi_gro_cb(skb: *mut sk_buff) -> *mut NAPI_GRO_CB {
-    // Simplified implementation
+    // Implementation deferred.
     (skb as *mut c_void).offset(192) as *mut NAPI_GRO_CB
 }
 

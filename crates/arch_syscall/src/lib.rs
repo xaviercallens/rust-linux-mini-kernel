@@ -11,7 +11,8 @@ use syscall_table::runux_intercept_syscall;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn arch_syscall_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Module cleanup
@@ -43,6 +44,10 @@ pub unsafe extern "C" fn arch_syscall_dispatch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_arch_syscall_init_stub() {
+        unsafe { assert_eq!(arch_syscall_init(), -38); }
+    }
     use super::*;
 
     #[test]

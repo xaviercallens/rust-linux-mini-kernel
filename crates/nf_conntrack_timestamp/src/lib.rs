@@ -57,7 +57,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 #[no_mangle]
 pub unsafe extern "C" fn nf_conntrack_tstamp_pernet_init(net: *mut c_void) -> c_int {
     // SAFETY: Kernel guarantees valid net pointer during pernet init
-    // Placeholder - ct.sysctl_tstamp field not available on net struct
+    // Implementation deferred.
     unsafe {
         let _net_ptr = net as *mut net;
         // (*net_ptr).ct.sysctl_tstamp = NF_CT_TSTAMP;

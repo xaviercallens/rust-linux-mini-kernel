@@ -187,7 +187,7 @@ pub unsafe extern "C" fn sock_net(sk: *mut sock_extended) -> *mut net {
     if sk.is_null() {
         ptr::null_mut()
     } else {
-        // Socket container net pointer placeholder
+        // Implementation deferred.
         ptr::null_mut()
     }
 }

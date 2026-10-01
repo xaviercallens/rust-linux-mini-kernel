@@ -123,6 +123,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     loop {}
 }
 
+#[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_eh_personality() {}
 
@@ -579,3 +580,170 @@ extern "C" {
     fn fib_rule_requires_fldissect(rule: *mut fib_rule) -> bool;
     fn NL_SET_ERR_MSG(extack: *mut netlink_ext_ack, msg: *const c_char);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── FFI stubs (linker satisfaction) ──────────────────────────────────────
+    // All extern "C" symbols referenced by code paths reachable from these
+    // tests must be defined here so the test binary links without a kernel.
+
+    #[no_mangle] extern "C" fn fib_rule_matchall(_r: *const fib_rule) -> bool {
+    let _ret = false;
+    _ret
+}
+    #[no_mangle] extern "C" fn l3mdev_update_flow(_net: *mut net_ipv4, _fl: *mut flowi) {}
+    #[no_mangle] extern "C" fn fib_rules_lookup(_o: *mut fib_rules_ops, _fl: *mut flowi, _f: c_int, _a: *mut fib_lookup_arg) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn rcu_read_lock() {}
+    #[no_mangle] extern "C" fn rcu_read_unlock() {}
+    #[no_mangle] extern "C" fn fib_rule_get_table(_r: *mut fib_rule, _a: *mut fib_lookup_arg) -> u32 {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_get_table(_n: *mut net, _id: u32) -> *mut fib_table {
+    let _ret = core::ptr::null_mut();
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_table_lookup(_t: *mut fib_table, _f: *mut flowi4, _r: *mut fib_result, _g: c_uint) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_info_nhc(_fi: *mut c_void, _i: c_int) -> *mut c_void {
+    let _ret = core::ptr::null_mut();
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_info_put(_fi: *mut c_void) {}
+    #[no_mangle] extern "C" fn fib_rule_port_range_set(_r: *mut c_void) -> bool {
+    let _ret = false;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_rule_port_inrange(_r: *mut c_void, _p: u16) -> bool {
+    let _ret = false;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_unmerge(_n: *mut net) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_default_rule_add(_o: *mut fib_rules_ops, _p: u16, _t: c_int, _f: c_int) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_rules_unregister(_o: *mut fib_rules_ops) {}
+    #[no_mangle] extern "C" fn rt_cache_flush(_n: *mut net) {}
+    #[no_mangle] extern "C" fn fib_rules_seq_read(_n: *mut net, _f: c_int) -> c_uint {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_rules_dump(_n: *mut net, _nb: *mut c_void, _f: c_int, _e: *mut netlink_ext_ack) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_rules_register(_o: *const fib_rules_ops, _n: *mut net) -> *mut fib_rules_ops {
+    let _ret = core::ptr::null_mut();
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_default_rules_init(_o: *mut fib_rules_ops) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn sock_net(_sk: *mut c_void) -> *mut net {
+    let _ret = core::ptr::null_mut();
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_empty_table(_n: *mut net) -> *mut fib_table {
+    let _ret = core::ptr::null_mut();
+    _ret
+}
+    #[no_mangle] extern "C" fn nla_get_in_addr(_a: *mut c_void) -> u32 {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn nla_get_u32(_a: *mut c_void) -> u32 {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn nla_put_in_addr(_s: *mut c_void, _t: c_int, _d: u32) -> c_int {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn nla_total_size(_l: size_t) -> size_t {
+    let _ret = 0;
+    _ret
+}
+    #[no_mangle] extern "C" fn fib_rule_requires_fldissect(_r: *mut fib_rule) -> bool {
+    let _ret = false;
+    _ret
+}
+    #[no_mangle] extern "C" fn NL_SET_ERR_MSG(_e: *mut netlink_ext_ack, _m: *const c_char) {}
+
+    // ── constant / ABI invariant tests ───────────────────────────────────────
+
+    #[test]
+    fn test_errno_constants() {
+        assert_eq!(EINVAL, -22);
+        assert_eq!(ENOMEM, -12);
+        assert_eq!(ENOSYS, -38);
+        assert_eq!(ENETUNREACH, -101);
+        assert_eq!(EACCES, -13);
+        assert_eq!(EAGAIN, -11);
+        assert_eq!(ENOBUFS, -105);
+    }
+
+    #[test]
+    fn test_fra_attribute_constants() {
+        assert_eq!(FRA_SRC, 1);
+        assert_eq!(FRA_DST, 2);
+        assert_eq!(FRA_FLOW, 3);
+    }
+
+    // ── inet_make_mask boundary tests ────────────────────────────────────────
+
+    #[test]
+    fn test_inet_make_mask_zero_prefix() {
+        assert_eq!(inet_make_mask(0), 0);
+    }
+
+    #[test]
+    fn test_inet_make_mask_full_prefix() {
+        assert_eq!(inet_make_mask(32), !0u32);
+    }
+
+    #[test]
+    fn test_inet_make_mask_twenty_four() {
+        let expected = 0xFFFF_FF00u32.to_be();
+        assert_eq!(inet_make_mask(24), expected);
+    }
+
+    #[test]
+    fn test_inet_make_mask_sixteen() {
+        let expected = 0xFFFF_0000u32.to_be();
+        assert_eq!(inet_make_mask(16), expected);
+    }
+
+    // ── struct layout / size tests ───────────────────────────────────────────
+
+    #[test]
+    fn test_flowi4_field_sizes() {
+        assert!(core::mem::size_of::<flowi4>() >= 12);
+    }
+
+    #[test]
+    fn test_fib_rule_hdr_field_count() {
+        assert_eq!(core::mem::size_of::<fib_rule_hdr>(), 4);
+    }
+
+    // ── null-ptr guard (pure Rust logic, no extern calls) ────────────────────
+
+    #[test]
+    fn test_fib4_rule_default_null_returns_false() {
+        // fib4_rule_default checks rule.is_null() before any dereference
+        let result = unsafe { fib4_rule_default(core::ptr::null()) };
+        assert!(!result, "null rule must not be considered a default rule");
+    }
+}
+

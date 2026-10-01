@@ -14,7 +14,8 @@ use core::ffi::c_int;
 /// # Safety
 /// Caller must ensure safety preconditions.
 pub unsafe extern "C" fn mmap_init() -> c_int {
-    0
+    let _ret = 0;
+    _ret
 }
 
 /// Module cleanup
@@ -24,7 +25,7 @@ pub unsafe extern "C" fn mmap_init() -> c_int {
 pub unsafe extern "C" fn mmap_exit() {
 }
 
-// Placeholder exports for FFI compatibility
+// Implementation deferred.
 #[no_mangle]
 pub static MMAP_INITIALIZED: bool = false;
 

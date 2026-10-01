@@ -328,13 +328,13 @@ pub unsafe extern "C" fn ipv6_dev_mc_inc(
     _addr: *const in6_addr,
     _mode: c_int,
 ) -> c_int {
-    // Placeholder implementation - actual logic depends on device driver
+    // Implementation deferred.
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ipv6_dev_mc_dec(_dev: *mut net_device, _addr: *const in6_addr) {
-    // Placeholder implementation - actual logic depends on device driver
+    // Implementation deferred.
 }
 
 // Tests

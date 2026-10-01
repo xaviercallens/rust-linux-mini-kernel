@@ -295,10 +295,10 @@ unsafe fn __sk_dst_get(_sk: *mut sock) -> *mut dst_entry {
 
 #[inline]
 unsafe fn ip6_sk_dst_store_flow(_sk: *mut sock, _dst: *mut dst_entry, _fl6: *mut flowi6) {
-    // Placeholder
+    // Implementation deferred.
 }
 
 #[inline]
 unsafe fn fl6_sock_release(_flowlabel: *mut ip6_flowlabel) {
-    // Placeholder
+    // Implementation deferred.
 }

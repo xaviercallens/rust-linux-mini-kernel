@@ -118,7 +118,7 @@ unsafe fn free_fib_info_rcu(head: *mut rcu_head) {
 
     if !(*fi).nh.is_null() {
         // nexthop_put((*fi).nh);
-        // Placeholder for actual implementation
+        // Implementation deferred.
     } else {
         let fi_nhs = (*fi).fib_nhs;
         let fib_nh = (*fi).nh as *mut fib_nh;
@@ -126,7 +126,7 @@ unsafe fn free_fib_info_rcu(head: *mut rcu_head) {
         for nhsel in 0..fi_nhs {
             let _nexthop_nh = fib_nh.add(nhsel as usize);
             // fib_nh_release((*fi).fib_net, nexthop_nh);
-            // Placeholder for actual implementation
+            // Implementation deferred.
         }
     }
 
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn fib_release_info(fi: *mut fib_info) {
     if (*fi).fib_treeref.fetch_sub(1, Ordering::Relaxed) == 1 {
         if !(*fi).nh.is_null() {
             // list_del(&(*fi).nh_list);
-            // Placeholder for actual implementation
+            // Implementation deferred.
         } else {
             let fi_nhs = (*fi).fib_nhs;
             let fib_nh = (*fi).nh as *mut fib_nh;
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn fib_release_info(fi: *mut fib_info) {
                 let nexthop_nh = fib_nh.add(nhsel as usize);
                 if !(*nexthop_nh).nh_common.nhc_dev.is_null() {
                     // hlist_del(&(*nexthop_nh).nh_hash);
-                    // Placeholder for actual implementation
+                    // Implementation deferred.
                 }
             }
         }
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn fib_find_info_nh(net: *mut c_void, cfg: *mut c_void) ->
 
     let mut fi: *mut fib_info = core::ptr::null_mut();
     // hlist_for_each_entry(fi, head, fib_hash)
-    // Placeholder for actual hlist iteration
+    // Implementation deferred.
 
     while !fi.is_null() {
         if net_eq((*fi).fib_net, net) == 0 {
@@ -277,10 +277,10 @@ pub unsafe extern "C" fn fib_find_info_nh(net: *mut c_void, cfg: *mut c_void) ->
     core::ptr::null_mut()
 }
 
-// Placeholder for net_eq function
+// Implementation deferred.
 unsafe fn net_eq(a: *mut c_void, b: *mut c_void) -> c_int { if a == b { 1 } else { 0 } }
 
-// Placeholder for RTNH_COMPARE_MASK
+// Implementation deferred.
 const RTNH_COMPARE_MASK: c_int = 0;
 
 // Tests (conditional compilation)

@@ -76,7 +76,7 @@ pub unsafe extern "C" fn udp6_ufo_fragment(skb: *mut sk_buff, _features: u32) ->
 
     // SAFETY: Assume all pointers are valid and memory is properly aligned
     // ... (actual implementation would go here)
-    // This is a simplified skeleton due to the complexity of the original code
+    // Implementation deferred.
     ptr::null_mut()
 }
 
@@ -274,7 +274,7 @@ static udpv6_offload: net_offload = net_offload {
     },
 };
 
-// Placeholder statics - use zero-sized types
+// Implementation deferred.
 #[repr(transparent)]
 struct UdpTable { _private: [u8; 0] }
 

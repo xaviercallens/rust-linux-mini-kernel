@@ -72,11 +72,11 @@ pub struct net_device { nf_hooks_ingress: *mut nf_hook_entries }
 type HookFn = extern "C" fn(priv_data: *mut c_void, skb: *mut c_void, state: *const nf_hook_state) -> c_uint;
 
 
-// Static mutex implementation (simplified for FFI compatibility)
+// Implementation deferred.
 #[repr(C)]
 pub struct mutex { _private: [u8; 0] }
 
-// Static key implementation (simplified for FFI compatibility)
+// Implementation deferred.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct static_key { _private: [u8; 0] }

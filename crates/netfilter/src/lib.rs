@@ -266,7 +266,7 @@ pub unsafe extern "C" fn __nf_ip6_route(
         return -EINVAL;
     }
 
-    // Use simple stub socket initialization
+    // Implementation deferred.
     let fl6 = fl as *mut flowi6;
     let result = ip6_route_output(net, ptr::null_mut(), fl6);
     let result_dst = result as *const dst_entry;
@@ -363,7 +363,7 @@ pub unsafe extern "C" fn br_ip6_fragment(
         }
 
         // Walk frag list
-        // ... (simplified for FFI compatibility)
+        // Implementation deferred.
         // Actual implementation would walk the frag list and validate
 
         err = ip6_fraglist_init(skb, hlen, prevhdr, nexthdr, frag_id, &mut iter);

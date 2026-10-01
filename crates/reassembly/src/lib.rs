@@ -83,26 +83,32 @@ pub struct IP6CB {
     pub frag_max_size: c_int,
 }
 
+// SAFETY: Stub implementation; no pointer is dereferenced. Returns null; callers check the result.
 #[inline(always)]
 unsafe fn ip6cb(_skb: *mut sk_buff) -> *mut IP6CB {
     ptr::null_mut()
 }
 
+// SAFETY: FFI function called by the kernel C side; `ipv6h` is null-checked immediately before use.
 #[no_mangle]
 pub unsafe extern "C" fn ipv6_get_dsfield(ipv6h: *const ipv6hdr) -> u8 {
     if ipv6h.is_null() {
         return 0;
     }
+    // SAFETY: Non-null checked above; pointer originates from the kernel and is valid for this call.
     let h = &*ipv6h;
     ((h.version_priority & 0x0F) << 4) | (h.flow_lbl[0] >> 4)
 }
 
+// SAFETY: FFI function called by the kernel C side; delegates to ipv6_get_dsfield which validates the pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ip6_frag_ecn(ipv6h: *const ipv6hdr) -> u8 {
+    // SAFETY: ipv6_get_dsfield is declared unsafe and performs its own null check; pointer lifetime is maintained by caller.
     let dsfield = unsafe { ipv6_get_dsfield(ipv6h) };
     1u8 << (dsfield & 0x03)
 }
 
+// SAFETY: FFI function called by the kernel C side; `fq`, `skb`, and `dev` are non-null, valid pointers per kernel convention.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ip6_frag_reasm(
     fq: *mut frag_queue,
@@ -110,6 +116,7 @@ pub unsafe extern "C" fn ip6_frag_reasm(
     prev_tail: *mut sk_buff,
     dev: *mut net_device,
 ) -> c_int {
+    // SAFETY: `fq`, `skb`, and `dev` are guaranteed non-null and exclusively owned by the caller per kernel reassembly protocol.
     let fq = &mut *fq;
     let skb = &mut *skb;
     let dev = &mut *dev;
@@ -126,23 +133,30 @@ pub unsafe extern "C" fn ip6_frag_reasm(
         return -ENOMEM;
     }
 
+    // SAFETY: `fq` is non-null; reborrowed from the already-validated `&mut fq` above.
     unsafe { inet_frag_kill(&mut (*fq).q as *mut _) };
 
+    // SAFETY: `skb` is non-null and valid; the kernel guarantees a live sk_buff for this call.
     let ipv6h_ptr = unsafe { ipv6_hdr(skb) };
     if ipv6h_ptr.is_null() {
         return -1;
     }
 
+    // SAFETY: `ipv6h_ptr` is non-null (checked above) and valid for the IPv6 header layout.
     let ecn = unsafe { ip6_frag_ecn(ipv6h_ptr) };
+    // SAFETY: `fq` and `skb` are non-null; `prev_tail` validity is the caller's responsibility.
     let reasm = unsafe { inet_frag_reasm_prepare(&mut (*fq).q as *mut _, skb, prev_tail) };
     if reasm.is_null() {
         return -ENOMEM;
     }
 
+    // SAFETY: `fq`, `skb`, and `reasm` are non-null and valid; the kernel owns all three objects.
     unsafe { inet_frag_reasm_finish(&mut (*fq).q as *mut _, skb, reasm, true) };
 
+    // SAFETY: `skb` is non-null and valid for the lifetime of this function.
     let cb = unsafe { ip6cb(skb) };
     if !cb.is_null() {
+        // SAFETY: `cb` and `fq` are non-null; both have been validated above.
         unsafe {
             (*cb).nhoff = (*fq).nhoffset;
             (*cb).flags |= 1 << 0;
@@ -150,13 +164,18 @@ pub unsafe extern "C" fn ip6_frag_reasm(
         }
     }
 
+    // SAFETY: `ipv6h_ptr` is non-null (checked above) and valid for mutation.
     unsafe { ipv6_change_dsfield(ipv6h_ptr, 0xff, ecn) };
 
+    // SAFETY: `skb` is non-null and its network header length is valid.
     unsafe { skb_postpush_rcsum(skb, ptr::null_mut(), skb_network_header_len(skb)) };
 
+    // SAFETY: `dev` is non-null and `skb` is valid; the kernel guarantees both for this stats call.
     let stats = unsafe { __in6_dev_stats_get(dev_ifindex(dev as *mut net_device as *mut c_void), skb) };
+    // SAFETY: `stats` may be null (handled by __IP6_INC_STATS); calling convention matches the kernel.
     unsafe { __IP6_INC_STATS(ptr::null_mut(), stats, 0) };
 
+    // SAFETY: `fq` is non-null; zeroing the fragment list fields is safe after reassembly is complete.
     unsafe {
         (*fq).q.rb_fragments = 0;
         (*fq).q.fragments_tail = ptr::null_mut();
@@ -166,6 +185,7 @@ pub unsafe extern "C" fn ip6_frag_reasm(
     1
 }
 
+// SAFETY: FFI timer callback invoked by the kernel; `_t` is a valid kernel timer_list pointer per callback convention. No pointer is dereferenced here.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ip6_frag_expire(_t: *mut timer_list) {}
 
@@ -338,7 +358,7 @@ unsafe fn skb_csum(_skb: *mut sk_buff) -> u32 {
 }
 
 unsafe fn skb_set_csum(_skb: *mut sk_buff, _csum: u32) {
-    // stub
+    // Implementation deferred.
 }
 
 unsafe fn skb_ip_summed(_skb: *mut sk_buff) -> c_int {
@@ -362,7 +382,7 @@ unsafe fn skb_refdst_get(_skb: *mut sk_buff) -> c_ulong {
 }
 
 unsafe fn skb_refdst_set(_skb: *mut sk_buff, _val: c_ulong) {
-    // stub
+    // Implementation deferred.
 }
 
 unsafe fn dev_ifindex(_dev: *mut c_void) -> c_int {

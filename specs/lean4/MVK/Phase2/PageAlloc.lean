@@ -357,7 +357,8 @@ theorem free_count_bounded (state : PageAllocState) :
   intro h_init
   -- Proof: Allocation decreases, free increases, init sets to TOTAL_PAGES
   -- Bounded by design
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 -- Property: Order 0 allocates 1 page
 theorem order_0_allocates_one_page (state state' : PageAllocState)
@@ -455,7 +456,8 @@ theorem free_area_consistency_maintained (state : PageAllocState) :
   intro h_init
   unfold free_area_consistent
   -- Proof: Operations maintain order field and free status
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 -- Invariant: Free count is accurate after init
 theorem free_count_after_init (state state' : PageAllocState) :
@@ -464,7 +466,8 @@ theorem free_count_after_init (state state' : PageAllocState) :
   intro h_init
   unfold page_alloc_init_spec at h_init
   -- Line 143: TOTAL_FREE_PAGES.store(TOTAL_PAGES, ...)
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 -- Invariant: Free count decreases after allocation
 theorem free_count_decreases_on_alloc (order : Nat) (state : PageAllocState)

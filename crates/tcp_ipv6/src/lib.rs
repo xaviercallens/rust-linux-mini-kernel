@@ -23,6 +23,10 @@
 // SyncWrapper for safe global mutability
 #[repr(transparent)]
 pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+// SAFETY: `SyncWrapper<T>` wraps `UnsafeCell<T>`. All write accesses to the wrapped value
+// are performed through `get_mut`, which is itself `unsafe` and requires the caller to guarantee
+// exclusive access. Read accesses of the raw pointer (without going through `get_mut`) are
+// bounded by kernel RCU or socket locks, so sharing across threads is sound.
 unsafe impl<T> Sync for SyncWrapper<T> {}
 impl<T> SyncWrapper<T> {
     pub const fn new(value: T) -> Self {
@@ -168,18 +172,25 @@ unsafe extern "C" {
 
 /// Helper returning the ipv6_pinfo from a tcp socket
 #[no_mangle]
+// SAFETY: Callers must ensure `sk` is a valid, non-null pointer to a kernel `sock` struct that
+// was allocated with enough trailing space to hold an `ipv6_pinfo` (i.e. it is a TCP/IPv6 socket).
 pub unsafe extern "C" fn tcp_inet6_sk(sk: *const sock) -> *mut ipv6_pinfo {
     requires!(!sk.is_null(), "tcp_inet6_sk: sk invariant violated");
+    // SAFETY: `sk` is non-null (just checked by `requires!`); `SafeSock::new` only wraps it.
     let safe_sock = SafeSock::new(sk as *mut sock).unwrap_or_else(|| unsafe { core::hint::unreachable_unchecked() });
     safe_sock.tcp_inet6_sk().unwrap_or(core::ptr::null_mut())
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `sk` is a valid, non-null, writable pointer to a kernel `sock`
+// struct and `skb` is a valid, non-null pointer to a `sk_buff` that has already been received.
 pub unsafe extern "C" fn inet6_sk_rx_dst_set(sk: *mut sock, skb: *const sk_buff) {
     requires!(!sk.is_null(), "inet6_sk_rx_dst_set: sk pointer invariant violated");
     requires!(!skb.is_null(), "inet6_sk_rx_dst_set: skb pointer invariant violated");
 
+    // SAFETY: Both `sk` and `skb` are non-null (checked by `requires!` above).
     let safe_sock = SafeSock::new(sk).unwrap_or_else(|| unsafe { core::hint::unreachable_unchecked() });
+    // SAFETY: `skb` is non-null (checked above).
     let safe_skb = SafeSkb::new(skb).unwrap_or_else(|| unsafe { core::hint::unreachable_unchecked() });
 
     if let Some(dst) = safe_skb.dst() {
@@ -193,9 +204,12 @@ pub unsafe extern "C" fn inet6_sk_rx_dst_set(sk: *mut sock, skb: *const sk_buff)
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `skb` is a valid, non-null pointer to a kernel `sk_buff`
+// containing an IPv6 + TCP header pair. The skb must remain live for the duration of this call.
 pub unsafe extern "C" fn tcp_v6_init_seq(skb: *const sk_buff) -> u32 {
     requires!(!skb.is_null(), "tcp_v6_init_seq: skb pointer invariant violated");
 
+    // SAFETY: `skb` is non-null (enforced by `requires!`).
     let safe_skb = SafeSkb::new(skb).unwrap_or_else(|| unsafe { core::hint::unreachable_unchecked() });
 
     let ipv6_hdr = safe_skb.ipv6_hdr();
@@ -209,10 +223,14 @@ pub unsafe extern "C" fn tcp_v6_init_seq(skb: *const sk_buff) -> u32 {
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `net` is a valid, non-null pointer to a kernel `net` namespace
+// and `skb` is a valid, non-null pointer to a `sk_buff` with an IPv6 header. Both must remain
+// valid for the duration of this call.
 pub unsafe extern "C" fn tcp_v6_init_ts_off(net: *const c_void, skb: *const sk_buff) -> u32 {
     requires!(!skb.is_null(), "tcp_v6_init_ts_off: skb invariant violated");
     requires!(!net.is_null(), "tcp_v6_init_ts_off: net invariant violated");
 
+    // SAFETY: `skb` is non-null (enforced by `requires!`).
     let safe_skb = SafeSkb::new(skb).unwrap_or_else(|| unsafe { core::hint::unreachable_unchecked() });
 
     let ipv6_hdr = safe_skb.ipv6_hdr();
@@ -220,6 +238,8 @@ pub unsafe extern "C" fn tcp_v6_init_ts_off(net: *const c_void, skb: *const sk_b
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `_sk` is either null or a valid `sock` pointer, `_uaddr` is
+// either null or a valid `sockaddr` buffer of at least `addr_len` bytes, and `addr_len >= 0`.
 pub unsafe extern "C" fn tcp_v6_pre_connect(
     _sk: *mut sock,
     _uaddr: *mut sockaddr,
@@ -237,6 +257,9 @@ pub unsafe extern "C" fn tcp_v6_pre_connect(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `sk` is a valid, non-null, writable `sock` pointer, `uaddr` is a
+// valid, non-null pointer to a `sockaddr` of at least `addr_len` bytes (must be >= 28 for
+// `sockaddr_in6`), and `addr_len >= 0`. All pointers must remain valid for the duration of the call.
 pub unsafe extern "C" fn tcp_v6_connect(
     sk: *mut sock,
     uaddr: *mut sockaddr,
@@ -246,12 +269,15 @@ pub unsafe extern "C" fn tcp_v6_connect(
     requires!(!uaddr.is_null(), "tcp_v6_connect: uaddr invariant violated");
     requires!(addr_len >= 0, "tcp_v6_connect: addr_len cannot be negative");
 
+    // SAFETY: `sk` is non-null (enforced by `requires!`).
     let safe_sock = SafeSock::new(sk).unwrap_or_else(|| unsafe { core::hint::unreachable_unchecked() });
 
     if addr_len < 28 {
         return EINVAL;
     }
 
+    // SAFETY: `uaddr` is non-null and `addr_len >= 28`, so the memory region is at least as
+    // large as `sockaddr_in6`. The cast is valid because the caller passes a `sockaddr_in6`.
     let usin = uaddr as *mut sockaddr_in6;
     if (*usin).sin6_family as c_int != 10 {
         return EAFNOSUPPORT;
@@ -265,9 +291,13 @@ pub unsafe extern "C" fn tcp_v6_connect(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `_sk` is either null or a valid `sock` pointer. This function is
+// Implementation deferred.
 pub unsafe extern "C" fn tcp_v6_mtu_reduced(_sk: *mut sock) {}
 
 #[no_mangle]
+// SAFETY: Callers must ensure `skb` is either null or a valid, non-null `sk_buff` pointer,
+// and all other pointer arguments are either null or valid for the duration of this call.
 pub unsafe extern "C" fn tcp_v6_err(
     skb: *mut sk_buff,
     _opt: *mut c_void,
@@ -304,6 +334,8 @@ mod tests {
 
     #[test]
     fn test_skb_iif_and_rt6_cookie() {
+        // SAFETY: null pointer is the documented fast-path returning 0 without deref.
+        // The stack-allocated zeroed `sk_buff` is valid for reading the `len` field.
         unsafe {
             assert_eq!(skb_iif(core::ptr::null()), 0);
             assert_eq!(rt6_get_cookie(core::ptr::null()), 0);
@@ -316,6 +348,9 @@ mod tests {
 
     #[test]
     fn test_tcp_v6_err_validation() {
+        // SAFETY: null `skb` exercises the early-return path (-22) without any deref.
+        // The stack-allocated zeroed `sk_buff` is valid for the duration of the call; the
+        // function only checks `skb.is_null()` before returning 0.
         unsafe {
             assert_eq!(
                 tcp_v6_err(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0, 0, 0),

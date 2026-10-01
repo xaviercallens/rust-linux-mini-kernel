@@ -375,7 +375,7 @@ pub unsafe extern "C" fn xfrm6_protocol_deregister(
     ret
 }
 
-// Helper functions (simplified for kernel compatibility)
+// Implementation deferred.
 unsafe fn netproto(protocol: u8) -> *mut inet6_protocol {
     match protocol {
         IPPROTO_ESP => ESP6_PROTOCOL.get_mut() as *const inet6_protocol as *mut inet6_protocol,

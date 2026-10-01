@@ -419,7 +419,9 @@ theorem icmpv6_id_preserved
   -- Proof strategy:
   -- 1. Line 169: tuple->src.u.icmp.id = orig->src.u.icmp.id
   -- 2. ID field copied directly
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- ICMPv6 tuple inversion preserves code -/
 theorem icmpv6_code_preserved
@@ -429,7 +431,9 @@ theorem icmpv6_code_preserved
   -- Proof strategy:
   -- 1. Line 171: tuple->dst.u.icmp.code = orig->dst.u.icmp.code
   -- 2. Code field copied directly
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Only types >= 128 are tracked for ICMPv6 -/
 theorem icmpv6_high_types_only
@@ -440,7 +444,9 @@ theorem icmpv6_high_types_only
   -- 1. Line 160: if t < 128 then return false
   -- 2. Error types (1-4) not tracked by conntrack
   intros
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Echo request/reply pairing for ICMPv6 -/
 theorem icmpv6_echo_pairing_bijective :

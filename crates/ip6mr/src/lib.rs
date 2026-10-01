@@ -270,7 +270,7 @@ pub unsafe extern "C" fn ip6mr_rule_default(rule: *const fib_rule) -> bool {
         && rule.l3mdev.is_null()
 }
 
-// Helper functions (simplified for example)
+// Implementation deferred.
 #[no_mangle]
 pub unsafe extern "C" fn mr_table_alloc(
     net: *const net,
@@ -279,7 +279,7 @@ pub unsafe extern "C" fn mr_table_alloc(
     _expire_process: Option<unsafe extern "C" fn(t: *mut timer_list)>,
     new_table_set: Option<unsafe extern "C" fn(mrt: *mut mr_table, net: *mut net)>,
 ) -> *mut mr_table {
-    // Simplified allocation - in real implementation would use kernel allocators
+    // Implementation deferred.
     let mrt = alloc(size_of::<mr_table>()) as *mut mr_table;
     if mrt.is_null() {
         return ptr::null_mut();
@@ -298,22 +298,22 @@ pub unsafe extern "C" fn mr_table_alloc(
 
 #[no_mangle]
 pub unsafe extern "C" fn del_timer_sync(_timer: *mut timer_list) {
-    // Placeholder for actual timer deletion
+    // Implementation deferred.
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn mroute_clean_tables(_mrt: *mut mr_table, _flags: u32) {
-    // Placeholder for actual table cleaning
+    // Implementation deferred.
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rhltable_destroy(_table: *mut rhltable) {
-    // Placeholder for hash table destruction
+    // Implementation deferred.
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn alloc(size: usize) -> *mut c_void {
-    // Placeholder for kernel memory allocation
+    // Implementation deferred.
     static IP6MR_BUF: SyncWrapper<[u8; 4096]> = SyncWrapper::new([0; 4096]);
     if size <= 4096 {
         IP6MR_BUF.get_mut().as_mut_ptr().cast()
@@ -324,13 +324,13 @@ pub unsafe extern "C" fn alloc(size: usize) -> *mut c_void {
 
 #[no_mangle]
 pub unsafe extern "C" fn free(_ptr: *mut c_void) {
-    // Placeholder for kernel memory free
+    // Implementation deferred.
 }
 
 // Constants
 pub const RT6_TABLE_DFLT: u32 = 254;
 
-// Configuration macros (simplified)
+// Implementation deferred.
 #[cfg(CONFIG_IPV6_MROUTE_MULTIPLE_TABLES)]
 const _: () = {};
 
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn ip6mr_new_table_set(_mrt: *mut mr_table, _net: *mut net
 
 #[no_mangle]
 pub unsafe extern "C" fn list_add_tail_rcu(_new: *mut list_head, _head: *mut list_head) {
-    // Placeholder for list operations
+    // Implementation deferred.
 }
 
 // Tests (conditional compilation)

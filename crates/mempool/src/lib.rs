@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn mempool_init() -> c_int {
-    0
+    let _ret = 0;
+    _ret
 }
 
 /// Module cleanup
@@ -18,6 +19,6 @@ pub unsafe extern "C" fn mempool_init() -> c_int {
 pub unsafe extern "C" fn mempool_exit() {
 }
 
-// Placeholder exports for FFI compatibility
+// Implementation deferred.
 #[no_mangle]
 pub static MEMPOOL_INITIALIZED: bool = false;

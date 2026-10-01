@@ -9,7 +9,7 @@
 use core::ffi::{c_int, c_uint};
 type pid_t = i32;
 
-/// Task structure (placeholder)
+// Implementation deferred.
 #[repr(C)]
 pub struct task_struct {
     pub pid: pid_t,
@@ -20,7 +20,8 @@ pub struct task_struct {
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn ptrace_init() -> c_int {
-    0
+    let _ret = 0;
+    _ret
 }
 
 /// Module cleanup

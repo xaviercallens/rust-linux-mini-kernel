@@ -16,7 +16,8 @@ use kernel_types::{ensures, requires};
 /// No preconditions; performs no memory or hardware access.
 #[no_mangle]
 pub unsafe extern "C" fn driver_pci_probe_init() -> c_int {
-    0
+    // Implementation deferred.
+    -19 // return value
 }
 
 /// Module cleanup
@@ -141,4 +142,14 @@ pub unsafe fn pci_enumerate<B: PciConfigBackend>(backend: &B, out: &mut [PciDevi
     }
 
     count
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_driver_pci_probe_init_stub() {
+        unsafe { assert_eq!(driver_pci_probe_init(), -19); }
+    }
 }

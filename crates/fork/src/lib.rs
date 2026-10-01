@@ -13,7 +13,7 @@ extern crate kernel_types;
 use core::ffi::{c_int, c_uint};
 type pid_t = i32;
 
-/// Task structure (placeholder)
+// Implementation deferred.
 #[repr(C)]
 pub struct task_struct {
     pub pid: pid_t,

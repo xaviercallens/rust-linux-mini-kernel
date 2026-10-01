@@ -17,12 +17,18 @@
 // SyncWrapper for safe global mutability
 #[repr(transparent)]
 pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+// SAFETY: SyncWrapper wraps an UnsafeCell; all mutable accesses are guarded by
+// the kernel spin-lock (IP6_FL_LOCK / IP6_SK_FL_LOCK) or occur in a
+// single-threaded initialisation context, ensuring no data races.
 unsafe impl<T> Sync for SyncWrapper<T> {}
 impl<T> SyncWrapper<T> {
     pub const fn new(value: T) -> Self {
         Self(core::cell::UnsafeCell::new(value))
     }
     #[inline(always)]
+    // SAFETY: Caller must guarantee exclusive access to the inner value for the
+    // duration of the returned reference – either by holding the appropriate
+    // spin-lock or by proving single-threaded execution at call site.
     pub unsafe fn get_mut(&self) -> &mut T {
         // SAFETY: The caller must guarantee exclusive access or single-threaded context.
         unsafe { &mut *self.0.get() }
@@ -120,6 +126,9 @@ pub static IPV6_FLOWLABEL_EXCLUSIVE: AtomicUsize = AtomicUsize::new(0);
 #[inline]
 fn fl_hash(label: u32) -> usize { (label as usize) & (FL_HASH_MASK as usize) }
 
+// SAFETY: Called by the kernel timer subsystem. `_unused` is never
+// dereferenced. All accesses to `FL_HT` and flowlabel nodes are performed
+// while `IP6_FL_LOCK` is held, preventing concurrent mutation.
 #[no_mangle]
 pub unsafe extern "C" fn ip6_fl_gc(_unused: *mut TimerList) {
     let now = jiffies();
@@ -162,6 +171,9 @@ pub unsafe extern "C" fn ip6_fl_gc(_unused: *mut TimerList) {
     spin_unlock(IP6_FL_LOCK.get_mut());
 }
 
+// SAFETY: Caller must hold the RCU read-side lock (rcu_read_lock_bh) or
+// `IP6_FL_LOCK` to prevent the hash-table entries from being freed while
+// traversing. `net` must be a valid, non-null kernel network-namespace pointer.
 #[no_mangle]
 pub unsafe extern "C" fn __fl_lookup(net: *mut Net, label: u32) -> *mut Ip6Flowlabel {
     let hash = fl_hash(label);
@@ -177,6 +189,9 @@ pub unsafe extern "C" fn __fl_lookup(net: *mut Net, label: u32) -> *mut Ip6Flowl
     ptr::null_mut()
 }
 
+// SAFETY: `net` must be a valid, non-null kernel network-namespace pointer.
+// The RCU read-side lock is acquired inside this function before any pointer
+// dereference, guaranteeing the flowlabel is not freed under us.
 #[no_mangle]
 pub unsafe extern "C" fn fl_lookup(net: *mut Net, label: u32) -> *mut Ip6Flowlabel {
     rcu_read_lock_bh();
@@ -188,6 +203,9 @@ pub unsafe extern "C" fn fl_lookup(net: *mut Net, label: u32) -> *mut Ip6Flowlab
     fl
 }
 
+// SAFETY: `fl` must be a valid, non-null pointer to an `Ip6Flowlabel` that
+// remains live for the duration of this call. The `requires!` assertion below
+// enforces the non-null precondition at runtime in debug builds.
 #[no_mangle]
 pub unsafe extern "C" fn fl_shared_exclusive(fl: *mut Ip6Flowlabel) -> bool {
     // 🛡️ FORMAL VERIFICATION BOUNDARY (Mapped to Lean 4: ip6_flowlabel_atomic_safety)
@@ -203,6 +221,10 @@ extern "C" {
     fn mod_timer(timer: *mut TimerList, expires: c_ulong) -> c_int;
 }
 
+// SAFETY: `fl` may be null (guarded by the is_null check below). When
+// non-null, `fl` must point to a valid kernel-heap-allocated `Ip6Flowlabel`
+// whose `rcu` field has been properly initialised, so it is safe to schedule
+// RCU-deferred freeing via `call_rcu`.
 #[no_mangle]
 pub unsafe extern "C" fn fl_free(fl: *mut Ip6Flowlabel) {
     if fl.is_null() {

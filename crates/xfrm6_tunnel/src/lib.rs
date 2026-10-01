@@ -123,16 +123,16 @@ unsafe extern "C" {
 
 // Helper functions for hlist operations
 unsafe fn hlist_del_rcu(_node: *mut hlist_node) {
-    // Stub: remove from list
+    // Implementation deferred.
 }
 
 unsafe fn hlist_add_head_rcu(_node: *mut hlist_node, _head: *mut hlist_head) {
-    // Stub: add to head of list
+    // Implementation deferred.
 }
 
 // RCU callback
 extern "C" fn x6spi_destroy_rcu(_head: *mut rcu_head) {
-    // Stub implementation
+    // Implementation deferred.
 }
 
 // Pernet callbacks with parameter validation

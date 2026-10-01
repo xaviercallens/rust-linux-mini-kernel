@@ -301,20 +301,20 @@ pub unsafe extern "C" fn nf_conntrack_helper_put(helper: *mut nf_conntrack_helpe
 
 // Helper functions
 unsafe fn rcu_read_lock() {
-    // Placeholder for RCU read lock
+    // Implementation deferred.
 }
 
 unsafe fn rcu_read_unlock() {
-    // Placeholder for RCU read unlock
+    // Implementation deferred.
 }
 
 unsafe fn try_module_get(me: *mut c_void) -> bool {
-    // Placeholder for module reference increment
+    // Implementation deferred.
     true
 }
 
 unsafe fn module_put(me: *mut c_void) {
-    // Placeholder for module reference decrement
+    // Implementation deferred.
 }
 
 unsafe fn refcount_inc_not_zero(refcnt: &AtomicUsize) -> bool {

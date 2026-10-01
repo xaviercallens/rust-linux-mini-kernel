@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn time_hrtimer_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Module cleanup
@@ -20,3 +21,13 @@ pub unsafe extern "C" fn time_hrtimer_exit() {
 
 #[no_mangle]
 pub static TIME_HRTIMER_INITIALIZED: bool = false;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_time_hrtimer_init_stub() {
+        unsafe { assert_eq!(time_hrtimer_init(), -38); }
+    }
+}

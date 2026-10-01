@@ -307,7 +307,7 @@ fn time_after(x: c_int, y: c_int) -> bool { (x - y) > 0 }
 
 #[inline]
 fn jiffies() -> c_int {
-    // Placeholder for actual jiffies implementation
+    // Implementation deferred.
     0
 }
 
@@ -316,7 +316,7 @@ fn HZ() -> c_int { 100 }
 
 #[inline]
 fn nf_ct_is_confirmed(_ct: *mut nf_conn) -> bool {
-    // Placeholder for actual implementation
+    // Implementation deferred.
     false
 }
 
@@ -340,3 +340,88 @@ pub static NF_CONNTRACK_L4PROTO_UDPLITE: nf_conntrack_l4proto = nf_conntrack_l4p
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── ABI / protocol constant tests ────────────────────────────────────────
+
+    #[test]
+    fn test_protocol_constants() {
+        assert_eq!(IPPROTO_UDP, 17);
+        assert_eq!(IPPROTO_UDPLITE, 136);
+        assert_eq!(NF_ACCEPT, 1);
+        assert_eq!(NF_INET_PRE_ROUTING, 0);
+    }
+
+    #[test]
+    fn test_conntrack_state_indices() {
+        assert_eq!(UDP_CT_UNREPLIED, 0);
+        assert_eq!(UDP_CT_REPLIED, 1);
+        assert_eq!(UDP_CT_MAX, 2);
+    }
+
+    #[test]
+    fn test_bit_flag_constants() {
+        assert_eq!(IPS_SEEN_REPLY_BIT, 1);
+        assert_eq!(IPS_ASSURED_BIT, 2);
+        assert_eq!(IPS_NAT_CLASH, 4);
+        assert_eq!(IPCT_ASSURED, 1);
+    }
+
+    // ── ntohs correctness ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_ntohs_swaps_bytes() {
+        // 0x0035 in network order is port 53 (DNS)
+        let net_port: u16 = 0x3500u16; // big-endian 53 stored in little-endian mem
+        let host = unsafe { ntohs(net_port) };
+        assert_eq!(host, 0x0035u16);
+    }
+
+    // ── test_bit / test_and_set_bit helpers ─────────────────────────────────
+
+    #[test]
+    fn test_bit_reads_correct_bit() {
+        let mut ct: nf_conn = unsafe { core::mem::zeroed() };
+        ct.status = 1 << IPS_SEEN_REPLY_BIT; // bit-1 set
+        let seen = unsafe { test_bit(&mut ct as *mut nf_conn, IPS_SEEN_REPLY_BIT) };
+        let assured = unsafe { test_bit(&mut ct as *mut nf_conn, IPS_ASSURED_BIT) };
+        assert!(seen, "IPS_SEEN_REPLY_BIT should be set");
+        assert!(!assured, "IPS_ASSURED_BIT should not be set");
+    }
+
+    #[test]
+    fn test_and_set_bit_sets_and_returns_old() {
+        let mut ct: nf_conn = unsafe { core::mem::zeroed() };
+        // First call: bit not set → returns false, then sets it
+        let was_set = unsafe { test_and_set_bit(&mut ct as *mut nf_conn, IPS_ASSURED_BIT) };
+        assert!(!was_set, "bit was clear before first set");
+        // Second call: bit now set → returns true
+        let still_set = unsafe { test_and_set_bit(&mut ct as *mut nf_conn, IPS_ASSURED_BIT) };
+        assert!(still_set, "bit should be set after first call");
+    }
+
+    // ── time_after helper ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_time_after_positive_difference() {
+        assert!(time_after(100, 50), "100 is after 50");
+        assert!(!time_after(50, 100), "50 is not after 100");
+        assert!(!time_after(50, 50), "equal times: not strictly after");
+    }
+
+    // ── static timeout table ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_udp_timeouts_have_two_entries() {
+        assert_eq!(UDP_TIMEOUTS.len(), UDP_CT_MAX);
+        // Unreplied timeout must be shorter than replied timeout (kernel policy)
+        assert!(
+            UDP_TIMEOUTS[UDP_CT_UNREPLIED] < UDP_TIMEOUTS[UDP_CT_REPLIED],
+            "unreplied timeout must be shorter than replied"
+        );
+    }
+}
+

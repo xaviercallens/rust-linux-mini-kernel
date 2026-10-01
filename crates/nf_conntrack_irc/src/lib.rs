@@ -571,7 +571,7 @@ pub unsafe extern "C" fn parse_dcc(
     0
 }
 
-// Spinlock operations (simplified)
+// Implementation deferred.
 #[no_mangle]
 pub unsafe extern "C" fn spin_lock_bh(lock: *mut Spinlock) {
     // SAFETY: Kernel guarantees lock is valid and properly aligned

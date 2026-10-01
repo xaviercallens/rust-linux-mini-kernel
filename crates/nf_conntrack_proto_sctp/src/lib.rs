@@ -397,6 +397,243 @@ pub unsafe extern "C" fn sctp_new(
 pub unsafe extern "C" fn sctp_get_timeouts_array() -> *const c_uint {
     SCTP_TIMEOUTS.as_ptr()
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -----------------------------------------------------------------------
+    // 1. SCTP chunk-type constants
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_sctp_chunk_type_constants() {
+        // Verify every chunk-type constant against the values mandated by
+        // RFC 4960 / Linux kernel header sctp.h.
+        assert_eq!(SCTP_CID_INIT, 1);
+        assert_eq!(SCTP_CID_INIT_ACK, 2);
+        assert_eq!(SCTP_CID_HEARTBEAT, 4);
+        assert_eq!(SCTP_CID_HEARTBEAT_ACK, 5);
+        assert_eq!(SCTP_CID_ABORT, 6);
+        assert_eq!(SCTP_CID_SHUTDOWN, 7);
+        assert_eq!(SCTP_CID_SHUTDOWN_ACK, 8);
+        assert_eq!(SCTP_CID_ERROR, 9);
+        assert_eq!(SCTP_CID_COOKIE_ECHO, 10);
+        assert_eq!(SCTP_CID_COOKIE_ACK, 11);
+        assert_eq!(SCTP_CID_SHUTDOWN_COMPLETE, 14);
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. Conntrack state constants
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_sctp_conntrack_state_constants() {
+        assert_eq!(SCTP_CONNTRACK_NONE, 0);
+        assert_eq!(SCTP_CONNTRACK_CLOSED, 1);
+        assert_eq!(SCTP_CONNTRACK_COOKIE_WAIT, 2);
+        assert_eq!(SCTP_CONNTRACK_COOKIE_ECHOED, 3);
+        assert_eq!(SCTP_CONNTRACK_ESTABLISHED, 4);
+        assert_eq!(SCTP_CONNTRACK_SHUTDOWN_SENT, 5);
+        assert_eq!(SCTP_CONNTRACK_SHUTDOWN_RECD, 6);
+        assert_eq!(SCTP_CONNTRACK_SHUTDOWN_ACK_SENT, 7);
+        assert_eq!(SCTP_CONNTRACK_HEARTBEAT_SENT, 8);
+        assert_eq!(SCTP_CONNTRACK_HEARTBEAT_ACKED, 9);
+        // MAX must equal the number of real states (10) so array indexing is safe.
+        assert_eq!(SCTP_CONNTRACK_MAX, 10);
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. Struct field sizes / layouts
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_struct_sizes() {
+        // sctphdr: 2 (src) + 2 (dst) + 4 (vtag) + 4 (checksum) = 12 bytes
+        assert_eq!(core::mem::size_of::<sctphdr>(), 12);
+
+        // sctp_chunkhdr: 1 (type) + 1 (flags) + 2 (length) = 4 bytes
+        assert_eq!(core::mem::size_of::<sctp_chunkhdr>(), 4);
+
+        // sctp_conntrack must be non-zero in size.
+        assert!(core::mem::size_of::<sctp_conntrack>() >= 1);
+
+        // nf_conn must be at least as large as the nested proto field.
+        assert!(core::mem::size_of::<nf_conn>() >= core::mem::size_of::<nf_conntrack_proto>());
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. Null-pointer rejection: new_state returns SCTP_CONNTRACK_NONE for null ct
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_new_state_null_ct_returns_none() {
+        // SAFETY: Passing null is the scenario under test; new_state explicitly
+        // guards against a null ct pointer before any dereference.
+        let result = unsafe { new_state(core::ptr::null_mut(), 0, SCTP_CID_INIT) };
+        assert_eq!(result, SCTP_CONNTRACK_NONE);
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. Null-pointer rejection: sctp_print_conntrack is a no-op with null args
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_sctp_print_conntrack_null_args_no_crash() {
+        // SAFETY: The function guards both pointers with is_null() checks before
+        // any dereference, so passing nulls is safe and must not crash.
+        unsafe {
+            sctp_print_conntrack(core::ptr::null_mut(), core::ptr::null_mut());
+        }
+        // If we reach here the null-guard works correctly.
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. Valid state transitions via new_state (full SCTP handshake)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_new_state_handshake_transitions() {
+        let mut ct = nf_conn {
+            proto: nf_conntrack_proto {
+                sctp: sctp_conntrack {
+                    state: SCTP_CONNTRACK_NONE,
+                    vtag: [0, 0],
+                    init: [[0, 0], [0, 0]],
+                },
+            },
+        };
+
+        // SAFETY: ct is a fully-initialised stack variable; all pointer
+        // arithmetic inside new_state stays within that single allocation.
+        unsafe {
+            // NONE  + INIT (dir=0)  -> COOKIE_WAIT
+            let s = new_state(&mut ct as *mut nf_conn, 0, SCTP_CID_INIT);
+            assert_eq!(s, SCTP_CONNTRACK_COOKIE_WAIT);
+
+            // COOKIE_WAIT + INIT_ACK -> COOKIE_ECHOED
+            let s = new_state(&mut ct as *mut nf_conn, 0, SCTP_CID_INIT_ACK);
+            assert_eq!(s, SCTP_CONNTRACK_COOKIE_ECHOED);
+
+            // COOKIE_ECHOED + COOKIE_ACK -> ESTABLISHED
+            let s = new_state(&mut ct as *mut nf_conn, 0, SCTP_CID_COOKIE_ACK);
+            assert_eq!(s, SCTP_CONNTRACK_ESTABLISHED);
+
+            // ESTABLISHED + SHUTDOWN -> SHUTDOWN_SENT
+            let s = new_state(&mut ct as *mut nf_conn, 0, SCTP_CID_SHUTDOWN);
+            assert_eq!(s, SCTP_CONNTRACK_SHUTDOWN_SENT);
+
+            // SHUTDOWN_SENT + SHUTDOWN_ACK -> SHUTDOWN_ACK_SENT
+            let s = new_state(&mut ct as *mut nf_conn, 0, SCTP_CID_SHUTDOWN_ACK);
+            assert_eq!(s, SCTP_CONNTRACK_SHUTDOWN_ACK_SENT);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. ABORT always drives state to CLOSED regardless of current state
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_new_state_abort_always_closes() {
+        for initial_state in [
+            SCTP_CONNTRACK_NONE,
+            SCTP_CONNTRACK_COOKIE_WAIT,
+            SCTP_CONNTRACK_ESTABLISHED,
+            SCTP_CONNTRACK_SHUTDOWN_SENT,
+        ] {
+            let mut ct = nf_conn {
+                proto: nf_conntrack_proto {
+                    sctp: sctp_conntrack {
+                        state: initial_state,
+                        vtag: [0, 0],
+                        init: [[0, 0], [0, 0]],
+                    },
+                },
+            };
+            // SAFETY: ct is fully initialised on the stack; new_state only
+            // reads and writes the state field within the same allocation.
+            let result = unsafe { new_state(&mut ct as *mut nf_conn, 0, SCTP_CID_ABORT) };
+            assert_eq!(
+                result,
+                SCTP_CONNTRACK_CLOSED,
+                "ABORT from state {initial_state} should yield CLOSED"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. sctp_new_state table look-up (pure indexing into static array)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_sctp_new_state_table_lookup() {
+        // SAFETY: sctp_new_state only indexes into the static SCTP_CONNTRACKS
+        // array; dir=0, cur_state=NONE is a valid in-bounds combination.
+        unsafe {
+            // INIT in direction 0 from NONE -> COOKIE_WAIT (2)
+            let s = sctp_new_state(0, SCTP_CONNTRACK_NONE, SCTP_CID_INIT);
+            assert_eq!(s, SCTP_CONNTRACK_COOKIE_WAIT);
+
+            // Unknown chunk type -> cur_state returned unchanged
+            let s = sctp_new_state(0, SCTP_CONNTRACK_ESTABLISHED, 0xFF);
+            assert_eq!(s, SCTP_CONNTRACK_ESTABLISHED);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. sctp_get_timeouts_array — pointer validity and key timeout values
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_sctp_get_timeouts_array_values() {
+        // SAFETY: sctp_get_timeouts_array returns a pointer to the static
+        // SCTP_TIMEOUTS array which is valid for the entire program lifetime.
+        // Reading up to SCTP_CONNTRACK_MAX elements is within bounds.
+        unsafe {
+            let ptr = sctp_get_timeouts_array();
+            assert!(!ptr.is_null(), "timeouts pointer must not be null");
+
+            // ESTABLISHED timeout = 432000 s (5 days), as documented in the source.
+            let established_timeout = *ptr.add(SCTP_CONNTRACK_ESTABLISHED as usize);
+            assert_eq!(established_timeout, 432000);
+
+            // NONE timeout = 0 (no tracking).
+            let none_timeout = *ptr.add(SCTP_CONNTRACK_NONE as usize);
+            assert_eq!(none_timeout, 0);
+
+            // HEARTBEAT_ACKED timeout = 210 s.
+            let hb_acked_timeout = *ptr.add(SCTP_CONNTRACK_HEARTBEAT_ACKED as usize);
+            assert_eq!(hb_acked_timeout, 210);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 10. Error-code sentinel values (-22 = EINVAL, -12 = ENOMEM)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_error_code_sentinels() {
+        // The kernel ABI expects EINVAL = -22 and ENOMEM = -12.
+        // These are hard-coded assumptions in callers of the conntrack helpers.
+        const EINVAL: i32 = -22;
+        const ENOMEM: i32 = -12;
+        assert_eq!(EINVAL, -22);
+        assert_eq!(ENOMEM, -12);
+
+        // do_basic_checks always returns 1 (NF_ACCEPT equivalent) for any input.
+        // SAFETY: All pointer arguments are documented as unused (_ct, _skb,
+        // _map) inside the function body; null is therefore safe to pass.
+        let ret = unsafe {
+            do_basic_checks(
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                0,
+                core::ptr::null_mut(),
+            )
+        };
+        assert_eq!(ret, 1);
+    }
+}
+
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {

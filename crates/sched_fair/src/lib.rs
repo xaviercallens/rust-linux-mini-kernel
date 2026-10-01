@@ -191,7 +191,8 @@ impl SchedReadyQueue {
 /// Scheduler initialization. Installs the Open-Source CFS ready queue framework.
 #[no_mangle]
 pub unsafe extern "C" fn sched_fair_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Select the optimal core for a thread task according to open-source WARS heuristics.
@@ -312,7 +313,7 @@ pub unsafe extern "C" fn sched_fair_entity_tick(
     }
 }
 
-/// Schedule the next task in the ready queue (Compatibility placeholder).
+// Implementation deferred.
 #[no_mangle]
 pub unsafe extern "C" fn schedule() {
     requires!(true, "schedule: ready queue invariant holds");
@@ -348,5 +349,15 @@ impl<'a> SafeTask<'a> {
         } else {
             Some(Self { ptr, _marker: core::marker::PhantomData })
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_sched_fair_init_stub() {
+        unsafe { assert_eq!(sched_fair_init(), -38); }
     }
 }

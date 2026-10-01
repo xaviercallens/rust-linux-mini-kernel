@@ -389,6 +389,158 @@ pub static MOD_LICENSE: [u8; 4] = *b"GPL\0";
 
 #[no_mangle]
 pub static MOD_DESCRIPTION: [u8; 20] = *b"Foo over UDP (IPv6)\0";
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -----------------------------------------------------------------------
+    // Test 1 – FOU/GUE protocol constants have the correct IANA-assigned values
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_protocol_constants() {
+        // IPPROTO_UDP = 17 (RFC 768)
+        assert_eq!(IPPROTO_UDP, 17u8);
+        // IPPROTO_IPV6 = 41 (RFC 2473)
+        assert_eq!(IPPROTO_IPV6, 41u8);
+        // IPPROTO_IPIP = 4 (RFC 2003)
+        assert_eq!(IPPROTO_IPIP, 4u8);
+        // IPPROTO_UDPLITE = 136 (RFC 3828)
+        assert_eq!(IPPROTO_UDPLITE, 136u8);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 2 – POSIX error-code constants must match kernel errno values
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_errno_constants() {
+        // EINVAL = -22, ENOENT = -2, EOPNOTSUPP = -95
+        assert_eq!(EINVAL, -22i32);
+        assert_eq!(ENOENT, -2i32);
+        assert_eq!(EOPNOTSUPP, -95i32);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 3 – Encap-type sentinels and GSO flag values are correct
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_encap_type_and_gso_constants() {
+        // FOU = 1, GUE = 2  (kernel TUNNEL_ENCAP_* enum order)
+        assert_eq!(FOU_ENCAP, 1i32);
+        assert_eq!(GUE_ENCAP, 2i32);
+        // GSO tunnel types
+        assert_eq!(SKB_GSO_UDP_TUNNEL, 0i32);
+        assert_eq!(SKB_GSO_UDP_TUNNEL_CSUM, 1i32);
+        // CSUM6 flag bit
+        assert_eq!(TUNNEL_ENCAP_FLAG_CSUM6, 0x0001u16);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 4 – guehdr struct layout: zeroed header has safe, predictable fields
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_guehdr_zeroed_fields() {
+        // SAFETY: guehdr is a plain-old-data #[repr(C)] struct; zeroing it
+        // produces a valid bit-pattern (version=0, control=0, hlen=0,
+        // proto_ctype=0) which is a legal "no options, FOU-mode" GUE header.
+        let hdr: guehdr = unsafe { core::mem::zeroed() };
+        assert_eq!(hdr.version, 0u8);
+        assert_eq!(hdr.control, 0u8);
+        assert_eq!(hdr.hlen, 0u8);
+        assert_eq!(hdr.proto_ctype, 0u8);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 5 – guehdr known-good input: version=0, proto_ctype=41 (IPv6)
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_guehdr_known_good_ipv6_encap() {
+        let hdr = guehdr {
+            version: 0,
+            control: 0,
+            hlen: 0,
+            proto_ctype: IPPROTO_IPV6, // 41 – valid inner protocol
+        };
+        // A control==0, version==0 header with a non-UDP/UDPLITE proto_ctype
+        // should *not* be treated as a control message and should not trigger
+        // the EOPNOTSUPP early-exit in gue6_err (version != 1 path is fine).
+        assert_eq!(hdr.version, 0u8);
+        assert_eq!(hdr.control, 0u8);
+        assert_eq!(hdr.proto_ctype, 41u8);
+        // Verify this proto is neither UDP nor UDPLITE (rejection guard)
+        assert_ne!(hdr.proto_ctype, IPPROTO_UDP);
+        assert_ne!(hdr.proto_ctype, IPPROTO_UDPLITE);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 6 – ip_tunnel_encap CSUM6 flag logic mirrors what fou6_build_header
+    //           and gue6_build_header use to select the GSO type
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_tunnel_encap_csum6_flag_logic() {
+        // Without CSUM6 flag → expect SKB_GSO_UDP_TUNNEL (0)
+        let e_no_csum = ip_tunnel_encap { dport: 4789u16.to_be(), flags: 0 };
+        let type_no_csum = if (e_no_csum.flags & TUNNEL_ENCAP_FLAG_CSUM6) != 0 {
+            SKB_GSO_UDP_TUNNEL_CSUM
+        } else {
+            SKB_GSO_UDP_TUNNEL
+        };
+        assert_eq!(type_no_csum, SKB_GSO_UDP_TUNNEL);
+
+        // With CSUM6 flag set → expect SKB_GSO_UDP_TUNNEL_CSUM (1)
+        let e_with_csum = ip_tunnel_encap { dport: 4789u16.to_be(), flags: TUNNEL_ENCAP_FLAG_CSUM6 };
+        let type_with_csum = if (e_with_csum.flags & TUNNEL_ENCAP_FLAG_CSUM6) != 0 {
+            SKB_GSO_UDP_TUNNEL_CSUM
+        } else {
+            SKB_GSO_UDP_TUNNEL
+        };
+        assert_eq!(type_with_csum, SKB_GSO_UDP_TUNNEL_CSUM);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 7 – IPPROTO_UDP and IPPROTO_UDPLITE are correctly rejected by the
+    //           proto_ctype guard in gue6_err (mirrors the `return -EOPNOTSUPP`
+    //           branch without needing FFI)
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_guehdr_udp_proto_ctype_rejected() {
+        // Simulate the guard condition from gue6_err:
+        //   if guehdr.proto_ctype == IPPROTO_UDP || guehdr.proto_ctype == IPPROTO_UDPLITE
+        //       return EOPNOTSUPP
+        let check = |proto: u8| -> i32 {
+            if proto == IPPROTO_UDP || proto == IPPROTO_UDPLITE {
+                EOPNOTSUPP // -95
+            } else {
+                0
+            }
+        };
+        assert_eq!(check(IPPROTO_UDP),     EOPNOTSUPP);
+        assert_eq!(check(IPPROTO_UDPLITE), EOPNOTSUPP);
+        assert_eq!(check(IPPROTO_IPV6),    0);
+        assert_eq!(check(IPPROTO_IPIP),    0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 8 – guehdr optlen calculation from hlen field (hlen << 2 bytes)
+    //           and control-flag zero check (non-zero control → ENOENT)
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_guehdr_optlen_and_control_flag() {
+        // optlen = hlen << 2  (each unit = 4 bytes, as in the kernel code)
+        let hdr_hlen2 = guehdr { version: 0, control: 0, hlen: 2, proto_ctype: IPPROTO_IPV6 };
+        let optlen = (hdr_hlen2.hlen as usize) << 2;
+        assert_eq!(optlen, 8usize); // 2 × 4 bytes
+
+        // A control-message header (control != 0) triggers ENOENT
+        let hdr_ctrl = guehdr { version: 0, control: 1, hlen: 0, proto_ctype: 0 };
+        let result = if hdr_ctrl.control != 0 { ENOENT } else { 0 };
+        assert_eq!(result, ENOENT);
+
+        // A non-control header with hlen=0 has zero optlen
+        let hdr_no_opts = guehdr { version: 0, control: 0, hlen: 0, proto_ctype: IPPROTO_IPV6 };
+        assert_eq!((hdr_no_opts.hlen as usize) << 2, 0usize);
+    }
+}
+
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {

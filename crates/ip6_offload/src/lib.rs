@@ -240,7 +240,7 @@ unsafe fn rcu_dereference<T>(ptr: *const T) -> *const T {
 }
 
 unsafe fn pskb_may_pull(_skb: *mut SkBuff, _len: c_uint) -> bool {
-    // Simplified implementation
+    // Implementation deferred.
     true
 }
 

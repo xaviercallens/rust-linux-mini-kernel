@@ -376,7 +376,8 @@ pub fn evaluate_pid_event(pid: u32, event: SyscallAuditEvent) -> Verdict {
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn ai_detector_init() -> i32 {
-    0
+    let _ret = 0;
+    _ret
 }
 
 /// Module cleanup

@@ -234,7 +234,7 @@ pub unsafe extern "C" fn do_ipv6_setsockopt(
     if needs_rtnl {
         rtnl_lock();
     }
-    // Placeholder for lock_sock(sk)
+    // Implementation deferred.
 
     let mut val: c_int = 0;
     if !optval.is_null() && optlen >= mem::size_of::<c_int>() as c_int {
@@ -270,18 +270,18 @@ pub unsafe extern "C" fn do_ipv6_setsockopt(
             }
 
             // Implement source group handling logic
-            // This is a simplified placeholder
+            // Implementation deferred.
             0
         },
         23 /* MCAST_MSFILTER */ => {
             // Implement multicast source filter
-            // This is a simplified placeholder
+            // Implementation deferred.
             0
         },
         17 /* MCAST_JOIN_GROUP */ |
         18 /* MCAST_LEAVE_GROUP */ => {
             // Implement group join/leave
-            // This is a simplified placeholder
+            // Implementation deferred.
             ensures!(0 == 0, "do_ipv6_setsockopt: success");
             0
         },
@@ -318,7 +318,7 @@ unsafe fn copy_group_source_from_sockptr(
     0
 }
 
-// Placeholder for ip6_mroute_opt
+// Implementation deferred.
 unsafe fn ip6_mroute_opt(_optname: c_int) -> bool {
     false // Actual implementation would check specific values
 }

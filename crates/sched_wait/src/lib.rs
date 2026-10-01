@@ -12,7 +12,7 @@
 extern crate kernel_types;
 use core::ffi::c_int;
 
-/// Task structure (placeholder)
+// Implementation deferred.
 #[repr(C)]
 pub struct task_struct {
     pub state: c_int,
@@ -24,7 +24,8 @@ pub struct task_struct {
 /// Scheduler initialization
 #[no_mangle]
 pub unsafe extern "C" fn sched_wait_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Schedule next task
@@ -59,5 +60,15 @@ impl<'a> SafeTask<'a> {
         } else {
             Some(Self { ptr, _marker: core::marker::PhantomData })
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_sched_wait_init_stub() {
+        unsafe { assert_eq!(sched_wait_init(), -38); }
     }
 }

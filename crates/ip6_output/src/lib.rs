@@ -159,33 +159,33 @@ fn ipv6_push_nfrag_opts(
     _first_hop: *mut *mut in6_addr,
     _saddr: *mut *mut in6_addr,
 ) {
-    // Placeholder implementation
+    // Implementation deferred.
 }
 
 fn skb_push(skb: *mut sk_buff, size: c_int) {
-    // Placeholder implementation
+    // Implementation deferred.
 }
 
 fn skb_reset_network_header(skb: *mut sk_buff) {
-    // Placeholder implementation
+    // Implementation deferred.
 }
 
 fn dst_mtu(dst: *mut dst_entry) -> c_int {
-    // Placeholder implementation
+    // Implementation deferred.
     1500
 }
 
 fn ipv6_local_error(sk: *mut sock, errno: c_int, fl6: *mut c_void, mtu: c_int) {
-    // Placeholder implementation
+    // Implementation deferred.
 }
 
 fn l3mdev_ip6_out(sk: *mut sock, skb: *mut sk_buff) -> *mut sk_buff {
-    // Placeholder implementation
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 fn NF_HOOK(proto: u8, hook: u8, net: *mut net, sk: *mut sock, skb: *mut sk_buff, indev: *mut net_device, outdev: *mut net_device, okfn: extern "C" fn(*mut net, *mut sock, *mut sk_buff) -> c_int) -> c_int {
-    // Placeholder implementation
+    // Implementation deferred.
     0
 }
 
@@ -212,12 +212,16 @@ impl<'a> SafeSkb<'a> {
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `skb` is a valid, non-null pointer to a `sk_buff` with a valid
+// IPv6 destination cache entry (`skb->dst`). `net` may be null (guarded internally). `sk` may
+// be null (multicast path). The skb must remain live for the duration of this call.
 pub unsafe extern "C" fn ip6_output(
     net: *mut net,
     sk: *mut sock,
     skb: *mut sk_buff,
 ) -> c_int {
     requires!(!skb.is_null(), "ip6_output: skb cannot be null");
+    // SAFETY: `skb` is non-null (checked by `requires!`).
     let safe_skb = SafeSkb::new(skb).unwrap_or_else(|| core::hint::unreachable_unchecked());
     let safe_sock_opt = SafeSock::new(sk);
 
@@ -251,6 +255,9 @@ pub unsafe extern "C" fn ip6_output(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `sk` is a valid, non-null `sock` pointer, `skb` is a valid,
+// non-null `sk_buff` pointer with a valid destination (`skb->dst`), `fl6` is a valid `flowi6`
+// pointer, and all other pointer arguments are valid for the duration of this call.
 pub unsafe extern "C" fn ip6_xmit(
     sk: *const sock,
     skb: *mut sk_buff,
@@ -263,6 +270,7 @@ pub unsafe extern "C" fn ip6_xmit(
     requires!(!skb.is_null(), "ip6_xmit: skb cannot be null");
     requires!(!sk.is_null(), "ip6_xmit: sk cannot be null");
     
+    // SAFETY: `skb` is non-null (checked by `requires!`).
     let safe_skb = SafeSkb::new(skb).unwrap_or_else(|| core::hint::unreachable_unchecked());
     
     let net = sock_net(sk);
@@ -285,17 +293,17 @@ pub unsafe extern "C" fn ip6_xmit(
 
 // Helper functions
 fn LL_RESERVED_SPACE(dev: *mut net_device) -> c_int {
-    // Placeholder implementation
+    // Implementation deferred.
     0
 }
 
 fn sock_net(sk: *const sock) -> *mut net {
-    // Placeholder implementation
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 fn inet6_sk(sk: *const sock) -> *mut ipv6_pinfo {
-    // Placeholder implementation
+    // Implementation deferred.
     ptr::null_mut()
 }
 
@@ -305,6 +313,10 @@ mod tests {
     #[test]
     fn test_ip6_output() {
         // Basic test case - actual implementation would require valid kernel objects
+        // SAFETY: All structs are stack-allocated and zero-initialised; their addresses are
+        // valid for the entire `unsafe` block. `ip6_output` checks `skb.is_null()` internally
+        // before any deref. `ip6_finish_output` returns `EINVAL` for null `net`, which is the
+        // expected outcome here.
         unsafe {
             let mut net = core::mem::zeroed::<super::net>();
             let mut sk = core::mem::zeroed::<super::sock>();

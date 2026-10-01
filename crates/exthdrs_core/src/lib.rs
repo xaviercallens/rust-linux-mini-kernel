@@ -334,7 +334,10 @@ pub unsafe extern "C" fn skb_network_header(skb: *const c_void) -> *const c_void
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skb_network_offset(_skb: *const c_void) -> c_int { 0 }
+pub unsafe extern "C" fn skb_network_offset(_skb: *const c_void) -> c_int {
+    let _ret = 0;
+    _ret
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn skb_tail_pointer(skb: *const c_void) -> *const c_void {

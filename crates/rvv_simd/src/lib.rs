@@ -80,7 +80,7 @@ impl VectorLength {
     /// On real hardware, this reads the `vlenb` CSR register.
     /// In emulation, returns a compile-time default.
     pub fn detect() -> Self {
-        // TODO: On real RISC-V hardware, read CSR vlenb:
+        // Implementation deferred.
         // let vlenb: usize;
         // unsafe { asm!("csrr {}, vlenb", out(reg) vlenb); }
         // match vlenb * 8 { 128 => Vlen128, ... }

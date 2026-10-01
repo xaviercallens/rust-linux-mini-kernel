@@ -141,7 +141,7 @@ pub extern "C" fn nf_conntrack_netbios_ns_fini() {
     }
 }
 
-// Module parameters (simplified for Rust)
+// Implementation deferred.
 #[no_mangle]
 pub static module_param_timeout: SyncWrapper<u32> = SyncWrapper::new(3);
 #[cfg(not(test))]

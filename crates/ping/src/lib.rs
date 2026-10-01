@@ -92,6 +92,9 @@ pub struct net_device { _priv: [u8; 0] }
 pub struct net { _priv: [u8; 0] }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `_sk` is either null or a valid `sock` pointer, `_msg` is either
+// null or a valid `msghdr` pointer, `_len` is a non-negative length, and `_addr_len` is either
+// Implementation deferred.
 pub unsafe extern "C" fn dummy_ipv6_recv_error(
     _sk: *mut sock,
     _msg: *mut msghdr,
@@ -102,6 +105,9 @@ pub unsafe extern "C" fn dummy_ipv6_recv_error(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `_sk` is either null or a valid `sock` pointer, `_msg` is either
+// null or a valid `msghdr` pointer, and `_skb` is either null or a valid `sk_buff` pointer.
+// Implementation deferred.
 pub unsafe extern "C" fn dummy_ip6_datagram_recv_ctl(
     _sk: *mut sock,
     _msg: *mut msghdr,
@@ -110,6 +116,8 @@ pub unsafe extern "C" fn dummy_ip6_datagram_recv_ctl(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `_err` is either null or a valid, writable `c_int` pointer.
+// Implementation deferred.
 pub unsafe extern "C" fn dummy_icmpv6_err_convert(
     _type_: u8,
     _code: u8,
@@ -119,6 +127,8 @@ pub unsafe extern "C" fn dummy_icmpv6_err_convert(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure all pointer arguments are either null or valid for the duration
+// Implementation deferred.
 pub unsafe extern "C" fn dummy_ipv6_icmp_error(
     _sk: *mut sock,
     _skb: *mut sk_buff,
@@ -130,6 +140,9 @@ pub unsafe extern "C" fn dummy_ipv6_icmp_error(
 }
 
 #[no_mangle]
+// SAFETY: Callers must ensure `net` is either null or a valid `net` namespace pointer and
+// `addr` is either null or a valid, aligned `in6_addr` pointer. `_dev` and `_strict` are
+// Implementation deferred.
 pub unsafe extern "C" fn dummy_ipv6_chk_addr(
     net: *mut net,
     addr: *const in6_addr,
@@ -149,6 +162,9 @@ mod tests {
 
     #[test]
     fn test_dummy_ipv6_chk_addr() {
+        // SAFETY: null pointers exercise the early-return path (returns 0) without any deref.
+        // The stack-allocated zeroed `net` and `in6_addr` are valid for the duration of the
+        // call; only a null-check is performed before returning 1.
         unsafe {
             assert_eq!(dummy_ipv6_chk_addr(core::ptr::null_mut(), core::ptr::null(), core::ptr::null(), 0), 0);
             let mut dummy_net = net { _priv: [] };

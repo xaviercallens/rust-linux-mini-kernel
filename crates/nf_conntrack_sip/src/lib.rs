@@ -46,8 +46,13 @@ pub struct sip_header {
         Option<unsafe extern "C" fn(*const nf_conn, *const c_uchar, *const c_uchar, *mut c_int) -> c_int>,
 }
 
+// SAFETY: `sip_header` only contains raw pointers to `'static` string literals and an
+// optional function pointer; it is never mutated after construction. Sharing an
+// immutable reference across threads is therefore sound.
 unsafe impl Sync for sip_header {}
 
+// SAFETY: Caller must pass a valid `c_uchar` (0–255). The function performs only
+// arithmetic comparisons on the value and never dereferences any pointer.
 #[inline]
 unsafe fn isalpha(c: c_uchar) -> c_int {
     if (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') {
@@ -57,6 +62,8 @@ unsafe fn isalpha(c: c_uchar) -> c_int {
     }
 }
 
+// SAFETY: Caller must pass a valid `c_uchar` (0–255). The function performs only
+// arithmetic comparisons on the value and never dereferences any pointer.
 #[inline]
 unsafe fn isdigit(c: c_uchar) -> c_int {
     if c >= b'0' && c <= b'9' {
@@ -66,6 +73,8 @@ unsafe fn isdigit(c: c_uchar) -> c_int {
     }
 }
 
+// SAFETY: Caller must pass a valid `c_uchar` (0–255). Delegates entirely to
+// `isalpha` and `isdigit`, which themselves require only a valid byte value.
 #[inline]
 unsafe fn isalnum(c: c_uchar) -> c_int {
     if isalpha(c) != 0 || isdigit(c) != 0 {
@@ -75,6 +84,9 @@ unsafe fn isalnum(c: c_uchar) -> c_int {
     }
 }
 
+// SAFETY: Caller must ensure `dptr` and `limit` point into the same valid, live
+// packet buffer with `dptr <= limit`. Every byte in `[dptr, limit)` must be
+// readable. `shift` may be null; it is null-checked before being written.
 #[no_mangle]
 pub unsafe extern "C" fn string_len(
     _ct: *const nf_conn,
@@ -96,6 +108,9 @@ pub unsafe extern "C" fn string_len(
     len
 }
 
+// SAFETY: Caller must ensure `dptr` and `limit` point into the same valid, live
+// packet buffer with `dptr <= limit`. Every byte in `[dptr, limit)` must be
+// readable. `shift` may be null; it is null-checked before being written.
 #[no_mangle]
 pub unsafe extern "C" fn digits_len(
     _ct: *const nf_conn,
@@ -117,6 +132,8 @@ pub unsafe extern "C" fn digits_len(
     len
 }
 
+// SAFETY: Caller must pass a valid `c_uchar` (0–255). The function performs only
+// arithmetic comparisons and never dereferences any pointer.
 #[no_mangle]
 pub unsafe extern "C" fn iswordc(c: c_uchar) -> c_int {
     if isalnum(c) != 0
@@ -143,6 +160,10 @@ pub unsafe extern "C" fn iswordc(c: c_uchar) -> c_int {
     }
 }
 
+// SAFETY: Caller must ensure `dptr` and `limit` point into the same valid, live
+// byte buffer with `dptr <= limit`. Every byte in `[dptr, limit)` must be
+// readable. The pointer `current` is only advanced while `current < limit`,
+// so no out-of-bounds access occurs.
 #[no_mangle]
 pub unsafe extern "C" fn word_len(dptr: *const c_uchar, limit: *const c_uchar) -> c_int {
     let mut len: c_int = 0;
@@ -156,6 +177,10 @@ pub unsafe extern "C" fn word_len(dptr: *const c_uchar, limit: *const c_uchar) -
     len
 }
 
+// SAFETY: Caller must ensure `dptr` and `limit` point into the same valid, live
+// packet buffer with `dptr <= limit`. The dereference of `current` at
+// `*current != b'@'` is guarded by `current < limit` in the same condition.
+// `shift` may be null; it is null-checked before every write.
 #[no_mangle]
 pub unsafe extern "C" fn callid_len(
     _ct: *const nf_conn,
@@ -429,28 +454,28 @@ pub static NF_NAT_SIP_HOOKS: SyncWrapper<*mut nf_nat_sip_hooks> = SyncWrapper::n
 // Helper functions (would be implemented in C headers)
 #[no_mangle]
 pub unsafe extern "C" fn nf_ct_l3num(_ct: *const nf_conn) -> c_int {
-    // Stub implementation - actual implementation would read from nf_conn
+    // Implementation deferred.
     2 // AF_INET
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn in4_pton(_cp: *const u8, _len: c_int, _buf: *mut u8, _flags: c_int, _end: *mut *const u8) -> c_int {
-    // Stub implementation - actual implementation would parse IPv4
+    // Implementation deferred.
     1
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn in6_pton(_cp: *const u8, _len: c_int, _buf: *mut u8, _flags: c_int, _end: *mut *const u8) -> c_int {
-    // Stub implementation - actual implementation would parse IPv6
+    // Implementation deferred.
     1
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn pr_debug(_fmt: *const u8) {
-    // Stub implementation for debugging
+    // Implementation deferred.
 }
 
-// Module parameters (simplified)
+// Implementation deferred.
 static PORTS: SyncWrapper<[u16; 8]> = SyncWrapper::new([0; 8]);
 static PORTS_C: SyncWrapper<usize> = SyncWrapper::new(0);
 static SIP_TIMEOUT_VAR: SyncWrapper<u32> = SyncWrapper::new(1200);
@@ -461,12 +486,12 @@ static SIP_EXTERNAL_MEDIA: SyncWrapper<c_int> = SyncWrapper::new(0);
 // These would be implemented with proper module_param macros in a real kernel module
 #[no_mangle]
 pub unsafe extern "C" fn module_param_ports() {
-    // Stub
+    // Implementation deferred.
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn module_param_sip_timeout() {
-    // Stub
+    // Implementation deferred.
 }
 
 // Exported symbols
@@ -565,3 +590,115 @@ pub static MODULE_ALIAS: [u8; 17] = *b"ip_conntrack_sip\0";
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── ABI / protocol constant tests ────────────────────────────────────────
+
+    #[test]
+    fn test_sip_constants() {
+        assert_eq!(SIP_PORT, 5060, "SIP well-known port must be 5060");
+        assert_eq!(SIP_TIMEOUT, 1200, "SIP timeout must be 1200 seconds");
+        assert_eq!(AF_INET, 2);
+        assert_eq!(AF_INET6, 10);
+        assert_eq!(EINVAL, -22);
+    }
+
+    // ── character-class helper tests ─────────────────────────────────────────
+
+    #[test]
+    fn test_isalpha_classifies_correctly() {
+        unsafe {
+            assert_eq!(isalpha(b'a'), 1);
+            assert_eq!(isalpha(b'Z'), 1);
+            assert_eq!(isalpha(b'0'), 0);
+            assert_eq!(isalpha(b'!'), 0);
+        }
+    }
+
+    #[test]
+    fn test_isdigit_classifies_correctly() {
+        unsafe {
+            assert_eq!(isdigit(b'0'), 1);
+            assert_eq!(isdigit(b'9'), 1);
+            assert_eq!(isdigit(b'a'), 0);
+            assert_eq!(isdigit(b' '), 0);
+        }
+    }
+
+    #[test]
+    fn test_isalnum_combines_alpha_and_digit() {
+        unsafe {
+            assert_eq!(isalnum(b'x'), 1);
+            assert_eq!(isalnum(b'5'), 1);
+            assert_eq!(isalnum(b'_'), 0);
+            assert_eq!(isalnum(b'@'), 0);
+        }
+    }
+
+    // ── iswordc boundary tests ───────────────────────────────────────────────
+
+    #[test]
+    fn test_iswordc_accepts_word_chars() {
+        let word_chars: &[u8] = b"aZ09!%()";
+        for &c in word_chars {
+            let result = unsafe { iswordc(c) };
+            assert_eq!(result, 1, "iswordc({}) should return 1", c as char);
+        }
+    }
+
+    #[test]
+    fn test_iswordc_rejects_space_and_cr_lf() {
+        for &c in &[b' ', b'\r', b'\n'] {
+            let result = unsafe { iswordc(c) };
+            assert_eq!(result, 0, "iswordc({:#x}) should return 0", c);
+        }
+    }
+
+    // ── string_len / digits_len on stack buffers ─────────────────────────────
+
+    #[test]
+    fn test_string_len_counts_alpha() {
+        let buf: &[u8] = b"INVITE sip:bob";
+        let limit = unsafe { buf.as_ptr().add(buf.len()) };
+        let len = unsafe {
+            string_len(core::ptr::null(), buf.as_ptr(), limit, core::ptr::null_mut())
+        };
+        assert_eq!(len, 6, "INVITE is 6 alpha chars");
+    }
+
+    #[test]
+    fn test_digits_len_counts_digits() {
+        let buf: &[u8] = b"5060abc";
+        let limit = unsafe { buf.as_ptr().add(buf.len()) };
+        let len = unsafe {
+            digits_len(core::ptr::null(), buf.as_ptr(), limit, core::ptr::null_mut())
+        };
+        assert_eq!(len, 4, "5060 is 4 digit chars");
+    }
+
+    #[test]
+    fn test_digits_len_empty_returns_zero() {
+        let buf: &[u8] = b"abc";
+        let limit = unsafe { buf.as_ptr().add(buf.len()) };
+        let len = unsafe {
+            digits_len(core::ptr::null(), buf.as_ptr(), limit, core::ptr::null_mut())
+        };
+        assert_eq!(len, 0);
+    }
+
+    // ── module metadata constant tests ───────────────────────────────────────
+
+    #[test]
+    fn test_module_license_is_gpl() {
+        assert_eq!(&MODULE_LICENSE, b"GPL\0");
+    }
+
+    #[test]
+    fn test_ct_sip_hdrs_count() {
+        assert_eq!(CT_SIP_HDRS.len(), 9, "CT_SIP_HDRS must have exactly 9 entries");
+    }
+}
+

@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn vfs_dcache_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Module cleanup
@@ -20,3 +21,13 @@ pub unsafe extern "C" fn vfs_dcache_exit() {
 
 #[no_mangle]
 pub static VFS_DCACHE_INITIALIZED: bool = false;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_vfs_dcache_init_stub() {
+        unsafe { assert_eq!(vfs_dcache_init(), -38); }
+    }
+}

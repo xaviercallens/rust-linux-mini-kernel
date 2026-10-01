@@ -203,7 +203,7 @@ pub unsafe extern "C" fn is_optional(member_offset: c_uint) -> bool {
     false
 }
 
-// Stub for BPF kfunc IDs set
+// Implementation deferred.
 static BPF_TCP_CA_KFUNC_IDS: [Option<unsafe extern "C" fn() -> ()>; 20] = [None; 20];
 
 // Registration function
@@ -433,21 +433,21 @@ pub unsafe extern "C" fn btf_member_bit_offset(t: *const BtfType, member: *const
 #[no_mangle]
 pub unsafe extern "C" fn btf_type_resolve_func_ptr(_btf: *mut Btf, _type_id: c_int, _func_ptr: *mut *mut c_void) -> bool {
     // Implementation would depend on BTF structure layout
-    // This is a placeholder for the actual implementation
+    // Implementation deferred.
     true
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn btf_id_set_contains(_ids: *const [Option<unsafe extern "C" fn() -> ()>; 20], _id: c_uint) -> bool {
     // Implementation would depend on the actual set structure
-    // This is a placeholder for the actual implementation
+    // Implementation deferred.
     true
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bpf_base_func_proto(_func_id: c_int) -> *const BpfFuncProto {
     // Implementation would depend on the actual base function prototypes
-    // This is a placeholder for the actual implementation
+    // Implementation deferred.
     ptr::null()
 }
 

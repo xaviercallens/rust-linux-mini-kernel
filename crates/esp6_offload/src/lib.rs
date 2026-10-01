@@ -138,6 +138,9 @@ pub struct xfrm_spi_skb_cb {
 #[derive(Copy, Clone)]
 pub struct napi_gro_cb { pub same_flow: c_int, pub flush: c_int }
 
+// SAFETY: Caller must ensure `hdr` is either null or a valid, properly aligned
+// pointer to an `ipv6_opt_hdr` with a lifetime that outlasts this call.
+// A null pointer is explicitly handled at the start of the function body.
 #[no_mangle]
 pub unsafe extern "C" fn ipv6_optlen(hdr: *const ipv6_opt_hdr) -> c_int {
     if hdr.is_null() {
@@ -147,6 +150,10 @@ pub unsafe extern "C" fn ipv6_optlen(hdr: *const ipv6_opt_hdr) -> c_int {
     (len as c_int) * 8
 }
 
+// SAFETY: Caller must ensure `ipv6_hdr` is either null or a valid, aligned
+// pointer to an `ipv6hdr` followed by at least `nhlen` bytes of readable
+// extension-header data. `nhlen` must not exceed the actual packet length.
+// A null pointer is explicitly rejected at the start of the function body.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_nexthdr_esp_offset(ipv6_hdr: *const ipv6hdr, nhlen: c_int) -> c_int {
     let mut off = mem::size_of::<ipv6hdr>() as c_int;
@@ -178,6 +185,11 @@ pub unsafe extern "C" fn esp6_nexthdr_esp_offset(ipv6_hdr: *const ipv6hdr, nhlen
 ///
 /// # Safety
 /// - `skb` must be a valid sk_buff pointer
+// SAFETY: Caller must pass a non-null, kernel-allocated `sk_buff` that is
+// valid for the duration of this call and properly initialised by the GRO
+// layer. A null check is performed immediately on entry; all subsequent
+// pointer dereferences are guarded by the non-null invariant established
+// by that check or by null returns from helper functions.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_gro_receive(
     skb: *mut sk_buff,
@@ -269,6 +281,12 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 /// # Safety
 /// - `skb` must be a valid sk_buff pointer
 /// - `features` must be valid netdev_features_t
+// SAFETY: Caller must pass a non-null, kernel-allocated `sk_buff` that is
+// valid for the duration of this call and properly initialised by the GSO
+// layer. `features` is a plain bitmask and needs no special invariants.
+// A null check is performed immediately on entry; all subsequent pointer
+// dereferences are guarded by the non-null invariant or by null returns
+// from helper functions.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_gso_segment(
     skb: *mut sk_buff,
@@ -348,6 +366,9 @@ pub unsafe extern "C" fn esp6_gso_segment(
 }
 
 // Module initialization
+// SAFETY: Must be called exactly once during module load, before any packet
+// processing begins. The static references `&esp6_type_offload` and
+// `&esp6_offload` are valid for the entire module lifetime ('static).
 #[no_mangle]
 pub unsafe extern "C" fn esp6_offload_init() -> c_int {
     if xfrm_register_type_offload(&esp6_type_offload, AF_INET6) < 0 {
@@ -358,13 +379,19 @@ pub unsafe extern "C" fn esp6_offload_init() -> c_int {
     inet6_add_offload(&esp6_offload, IPPROTO_ESP as c_int)
 }
 
+// SAFETY: Must be called exactly once during module unload, after all
+// in-flight packet processing has ceased. The static references passed
+// are valid for the module's entire lifetime.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_offload_exit() {
     xfrm_unregister_type_offload(&esp6_type_offload, AF_INET6);
     inet6_del_offload(&esp6_offload, IPPROTO_ESP as c_int);
 }
 
-// Helper functions (simplified for brevity)
+// Implementation deferred.
+// SAFETY: Caller must pass a non-null, valid `xfrm_type_offload` pointer
+// that remains valid until a matching `xfrm_unregister_type_offload` call.
+// `_family` must be a recognised address-family constant (e.g. `AF_INET6`).
 #[no_mangle]
 pub unsafe extern "C" fn xfrm_register_type_offload(
     _type_: *const xfrm_type_offload,
@@ -374,6 +401,10 @@ pub unsafe extern "C" fn xfrm_register_type_offload(
     0
 }
 
+// SAFETY: Caller must pass the same non-null `xfrm_type_offload` pointer
+// that was previously registered, and `_family` must match the value used
+// at registration time. Must not be called concurrently with packet
+// processing that may read the offload type table.
 #[no_mangle]
 pub unsafe extern "C" fn xfrm_unregister_type_offload(
     _type_: *const xfrm_type_offload,
@@ -382,6 +413,9 @@ pub unsafe extern "C" fn xfrm_unregister_type_offload(
     // Implementation would interface with kernel APIs
 }
 
+// SAFETY: Caller must pass a non-null, valid `net_offload` pointer that
+// remains valid until a matching `inet6_del_offload` call. `_proto` must
+// be a valid IP protocol number (e.g. `IPPROTO_ESP`).
 #[no_mangle]
 pub unsafe extern "C" fn inet6_add_offload(
     _offload: *const net_offload,
@@ -391,6 +425,9 @@ pub unsafe extern "C" fn inet6_add_offload(
     0
 }
 
+// SAFETY: Caller must pass the same non-null `net_offload` pointer that was
+// previously registered and the same `_proto` value. Must not be called
+// while in-flight GRO/GSO operations are using the offload handler.
 #[no_mangle]
 pub unsafe extern "C" fn inet6_del_offload(
     _offload: *const net_offload,
@@ -422,6 +459,9 @@ pub static esp6_type_offload: xfrm_type_offload = xfrm_type_offload {
 // and proper synchronization is maintained by the kernel's internal locking mechanisms.
 
 // Helper functions for missing kernel APIs
+// SAFETY: Caller must pass non-null, valid `xfrm_state` and `sk_buff`
+// pointers that are live for the duration of this call, as required by the
+// `xfrm_type_offload.input_tail` callback contract.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_input_tail(
     _x: *mut xfrm_state,
@@ -431,6 +471,10 @@ pub unsafe extern "C" fn esp6_input_tail(
     0
 }
 
+// SAFETY: Caller must pass non-null, valid `xfrm_state` and `sk_buff`
+// pointers that are live for the duration of this call, as required by the
+// `xfrm_type_offload.xmit` callback contract. `_features` is a plain
+// bitmask with no alignment or lifetime requirements.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_xmit(
     _x: *mut xfrm_state,
@@ -441,6 +485,9 @@ pub unsafe extern "C" fn esp6_xmit(
     0
 }
 
+// SAFETY: Caller must pass non-null, valid `xfrm_state` and `sk_buff`
+// pointers that are live for the duration of this call, as required by the
+// `xfrm_type_offload.encap` callback contract.
 #[no_mangle]
 pub unsafe extern "C" fn esp6_gso_encap(
     _x: *mut xfrm_state,
@@ -449,18 +496,28 @@ pub unsafe extern "C" fn esp6_gso_encap(
     // Implementation would interface with kernel APIs
 }
 
+// SAFETY: Caller must pass a non-null, kernel-allocated `sk_buff` pointer
+// that is valid for the duration of this call; the GRO layer guarantees
+// this invariant before invoking the GRO receive callback.
 #[no_mangle]
 pub unsafe extern "C" fn skb_gro_offset(_skb: *mut sk_buff) -> c_int {
     // Implementation would interface with kernel APIs
     0
 }
 
+// SAFETY: Caller must pass a non-null, kernel-allocated `sk_buff` pointer
+// and a non-negative `_len` that does not exceed the available headroom of
+// the buffer; the kernel guarantees both before calling pskb_pull.
 #[no_mangle]
 pub unsafe extern "C" fn pskb_pull(_skb: *mut sk_buff, _len: c_int) -> bool {
     // Implementation would interface with kernel APIs
     false
 }
 
+// SAFETY: Caller must pass a non-null `sk_buff` pointer, a valid IP
+// protocol number in `_proto`, and non-null, writable `_spi`/`_seq`
+// pointers pointing to properly aligned `u32` values. All pointers must
+// remain valid for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn xfrm_parse_spi(
     _skb: *mut sk_buff,
@@ -578,3 +635,108 @@ pub unsafe extern "C" fn skb_gso_segment(
 pub unsafe extern "C" fn pr_info(_fmt: *const c_char) {
     // Implementation would interface with kernel APIs
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── ABI / protocol constant tests ────────────────────────────────────────
+
+    #[test]
+    fn test_protocol_constants() {
+        assert_eq!(IPPROTO_ESP, 50u8);
+        assert_eq!(NEXTHDR_ESP, 50u8);
+        assert_eq!(AF_INET6, 10);
+        assert_eq!(XFRM_MAX_DEPTH, 16);
+    }
+
+    #[test]
+    fn test_errno_constants() {
+        assert_eq!(EINVAL, -22);
+        assert_eq!(ENOMEM, -12);
+        assert_eq!(EOPNOTSUPP, -95);
+        assert_eq!(EINPROGRESS, -115);
+        assert_eq!(EAGAIN, -11);
+    }
+
+    #[test]
+    fn test_netdev_feature_flags_are_distinct() {
+        // Single-bit hardware feature flags must not overlap each other.
+        // NETIF_F_CSUM_MASK is a multi-bit mask, so it is excluded from
+        // the pairwise-disjoint check and tested separately below.
+        let single_bit_flags = [
+            NETIF_F_HW_ESP,
+            NETIF_F_HW_ESP_TX_CSUM,
+            NETIF_F_SG,
+            NETIF_F_SCTP_CRC,
+        ];
+        for i in 0..single_bit_flags.len() {
+            for j in (i + 1)..single_bit_flags.len() {
+                assert_eq!(
+                    single_bit_flags[i] & single_bit_flags[j], 0,
+                    "single-bit flags[{}]={:#x} and flags[{}]={:#x} overlap",
+                    i, single_bit_flags[i], j, single_bit_flags[j]
+                );
+            }
+        }
+        // CSUM_MASK must be a superset of NETIF_F_SG (covers the low 4 bits)
+        assert_eq!(NETIF_F_SG & NETIF_F_CSUM_MASK, NETIF_F_SG,
+            "NETIF_F_CSUM_MASK must cover NETIF_F_SG");
+    }
+
+    // ── null-pointer guard tests ─────────────────────────────────────────────
+
+    #[test]
+    fn test_gro_receive_null_returns_null() {
+        // A null sk_buff must be rejected immediately without a crash
+        let result = unsafe { esp6_gro_receive(core::ptr::null_mut()) };
+        assert!(result.is_null(), "esp6_gro_receive(null) must return null");
+    }
+
+    #[test]
+    fn test_gso_segment_null_returns_null() {
+        let result = unsafe { esp6_gso_segment(core::ptr::null_mut(), 0) };
+        assert!(result.is_null(), "esp6_gso_segment(null) must return null");
+    }
+
+    // ── ipv6_optlen tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_ipv6_optlen_null_returns_zero() {
+        let result = unsafe { ipv6_optlen(core::ptr::null()) };
+        assert_eq!(result, 0, "ipv6_optlen(null) must return 0");
+    }
+
+    #[test]
+    fn test_ipv6_optlen_nexthdr_value() {
+        // nexthdr = 0x2F → low nibble = 0xF = 15 → 15 * 8 = 120
+        let hdr = ipv6_opt_hdr { nexthdr: 0x2F };
+        let result = unsafe { ipv6_optlen(&hdr as *const _) };
+        assert_eq!(result, 120);
+    }
+
+    // ── SKB GSO-flag constant sanity ─────────────────────────────────────────
+
+    #[test]
+    fn test_gso_flags_nonzero_and_distinct() {
+        assert_ne!(SKB_GSO_TCPV6, 0);
+        assert_ne!(SKB_GSO_ESP, 0);
+        assert_eq!(SKB_GSO_TCPV6 & SKB_GSO_ESP, 0);
+    }
+
+    // ── struct size tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_xfrm_offload_size() {
+        // flags(4) + proto(1) + pad(3) + seq[2](8) = 16 bytes minimum
+        assert!(core::mem::size_of::<xfrm_offload>() >= 12);
+    }
+
+    #[test]
+    fn test_sec_path_depth_matches_constant() {
+        // sec_path must hold exactly XFRM_MAX_DEPTH xvec entries
+        let sp: sec_path = unsafe { core::mem::zeroed() };
+        assert_eq!(sp.xvec.len(), XFRM_MAX_DEPTH);
+    }
+}
+

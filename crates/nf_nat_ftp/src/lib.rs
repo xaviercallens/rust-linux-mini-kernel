@@ -368,3 +368,159 @@ impl core::fmt::Write for BufferWriter {
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -----------------------------------------------------------------------
+    // Test 1: Verify FTP NAT command-type constants have the expected values.
+    // The kernel ABI depends on these being exactly 0–3 in order.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_ftp_command_type_constants() {
+        assert_eq!(NF_CT_FTP_PORT, 0, "PORT command code must be 0");
+        assert_eq!(NF_CT_FTP_PASV, 1, "PASV command code must be 1");
+        assert_eq!(NF_CT_FTP_EPRT, 2, "EPRT command code must be 2");
+        assert_eq!(NF_CT_FTP_EPSV, 3, "EPSV command code must be 3");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 2: Verify NF_DROP / NF_ACCEPT / NFPROTO_IPV4 / EBUSY constants.
+    // These are used in hook return values and error paths.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_nf_verdict_and_proto_constants() {
+        assert_eq!(NF_DROP,       0x01, "NF_DROP must equal 1");
+        assert_eq!(NF_ACCEPT,     0x02, "NF_ACCEPT must equal 2");
+        assert_eq!(NFPROTO_IPV4,  2,    "NFPROTO_IPV4 must equal 2");
+        assert_eq!(EBUSY,         16,   "EBUSY must equal 16");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 3: nf_nat_ftp_fmt_cmd must return 0 when any pointer argument
+    // is null (null-pointer rejection / EINVAL-equivalent guard).
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_fmt_cmd_null_ct_returns_zero() {
+        let mut addr = nf_inet_addr { ip: 0x0101_0101_u32.to_be(), ip6: [0; 4] };
+        let mut buf = [0u8; 64];
+
+        // SAFETY: We are deliberately passing a null `ct` pointer to exercise
+        // the null-pointer guard at the top of nf_nat_ftp_fmt_cmd.  The function
+        // checks `ct.is_null()` before dereferencing, so no UB occurs.
+        let ret = unsafe {
+            nf_nat_ftp_fmt_cmd(
+                core::ptr::null_mut(),          // ct  – intentionally null
+                NF_CT_FTP_PORT,
+                buf.as_mut_ptr(),
+                buf.len() as size_t,
+                &mut addr as *mut nf_inet_addr,
+                21,
+            )
+        };
+        assert_eq!(ret, 0, "null ct must cause fmt_cmd to return 0");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 4: nf_nat_ftp_fmt_cmd must return 0 when buflen == 0, preventing
+    // a zero-length slice from being created inside the function.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_fmt_cmd_zero_buflen_returns_zero() {
+        // A non-null but arbitrary ct/addr pointer is enough; the guard fires
+        // before any dereference when buflen == 0.
+        let mut fake_ct = core::mem::MaybeUninit::<kernel_types::nf_conn>::zeroed();
+        let mut addr = nf_inet_addr { ip: 0x7f00_0001_u32.to_be(), ip6: [0; 4] };
+        let mut buf = [0u8; 64];
+
+        // SAFETY: `fake_ct` is zero-initialised; the function checks
+        // `buflen == 0` before it dereferences `ct`, so no UB occurs.
+        let ret = unsafe {
+            nf_nat_ftp_fmt_cmd(
+                fake_ct.as_mut_ptr() as *mut nf_conn,
+                NF_CT_FTP_PORT,
+                buf.as_mut_ptr(),
+                0,                              // buflen == 0 – guard must trigger
+                &mut addr as *mut nf_inet_addr,
+                21,
+            )
+        };
+        assert_eq!(ret, 0, "zero buflen must cause fmt_cmd to return 0");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 5: nf_nat_ftp_fmt_cmd with NF_CT_FTP_PORT and a known IP / port
+    // must produce the correct comma-separated "a,b,c,d,ph,pl" string.
+    //
+    // IP  = 192.168.1.10  →  bytes [192, 168, 1, 10]
+    // port = 0x1000 (4096) →  ph = 16, pl = 0
+    // Expected payload: "192,168,1,10,16,0"  (17 chars)
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_fmt_cmd_port_formats_correctly() {
+        let mut fake_ct = core::mem::MaybeUninit::<kernel_types::nf_conn>::zeroed();
+        // 192.168.1.10 in network byte order
+        let ip_host: u32 = (192 << 24) | (168 << 16) | (1 << 8) | 10;
+        let mut addr = nf_inet_addr { ip: ip_host.to_be(), ip6: [0; 4] };
+        let mut buf = [0u8; 64];
+
+        // SAFETY: `fake_ct` is zero-initialised. `nf_nat_ftp_fmt_cmd` only
+        // reads `*ct` after validating the pointer is non-null; zeroed memory
+        // is valid for a read of the struct layout used here.
+        let ret = unsafe {
+            nf_nat_ftp_fmt_cmd(
+                fake_ct.as_mut_ptr() as *mut nf_conn,
+                NF_CT_FTP_PORT,
+                buf.as_mut_ptr(),
+                buf.len() as size_t,
+                &mut addr as *mut nf_inet_addr,
+                0x1000u16,   // port = 4096 → ph=16, pl=0
+            )
+        };
+
+        let written = &buf[..ret as usize];
+        let s = core::str::from_utf8(written).expect("output must be valid UTF-8");
+        assert_eq!(s, "192,168,1,10,16,0",
+            "PORT format for 192.168.1.10:0x1000 must be '192,168,1,10,16,0'");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 6: push_u8_dec writes the correct decimal ASCII bytes for values
+    // spanning all three branches (< 10, 10–99, ≥ 100).
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_push_u8_dec_all_branches() {
+        // Single digit
+        let mut buf = [0u8; 8];
+        let mut pos = 0usize;
+        assert!(push_u8_dec(&mut buf, &mut pos, 7));
+        assert_eq!(&buf[..pos], b"7");
+
+        // Two digits
+        pos = 0;
+        assert!(push_u8_dec(&mut buf, &mut pos, 42));
+        assert_eq!(&buf[..pos], b"42");
+
+        // Three digits
+        pos = 0;
+        assert!(push_u8_dec(&mut buf, &mut pos, 255));
+        assert_eq!(&buf[..pos], b"255");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test 7: htons / ntohs round-trip and CTINFO2DIR direction extraction.
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_byte_order_and_ctinfo2dir() {
+        // htons / ntohs must be inverses on any u16.
+        let val: u16 = 0x1234;
+        assert_eq!(ntohs(htons(val)), val, "ntohs(htons(x)) must equal x");
+
+        // CTINFO2DIR extracts the LSB of ctinfo to derive the direction.
+        assert_eq!(CTINFO2DIR(0), 0, "even ctinfo → direction 0 (original)");
+        assert_eq!(CTINFO2DIR(1), 1, "odd ctinfo  → direction 1 (reply)");
+        assert_eq!(CTINFO2DIR(2), 0, "ctinfo=2    → direction 0");
+        assert_eq!(CTINFO2DIR(3), 1, "ctinfo=3    → direction 1");
+    }
+}

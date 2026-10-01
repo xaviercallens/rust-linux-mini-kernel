@@ -140,7 +140,8 @@ pub unsafe fn pci_bar_size(bus: u8, device: u8, function: u8, bar_offset: u8) ->
 /// No preconditions; performs no memory or hardware access.
 #[no_mangle]
 pub unsafe extern "C" fn driver_pci_access_init() -> c_int {
-    0
+    // Implementation deferred.
+    -19 // return value
 }
 
 /// Module cleanup
@@ -218,6 +219,10 @@ pub unsafe extern "C" fn pci_write_config(dev: &SafePciDevice, offset: u32, size
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_driver_pci_access_init_stub() {
+        unsafe { assert_eq!(driver_pci_access_init(), -19); }
+    }
     use super::config_address;
 
     #[test]

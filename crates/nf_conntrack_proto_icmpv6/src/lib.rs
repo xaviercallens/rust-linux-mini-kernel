@@ -127,6 +127,10 @@ pub struct nf_conntrack_timeout {
 // SyncWrapper for safe global mutability
 #[repr(transparent)]
 pub struct SyncWrapper<T>(pub core::cell::UnsafeCell<T>);
+// SAFETY: SyncWrapper is only shared across threads when the caller ensures
+// exclusive access via an external locking discipline (e.g. RCU read lock or
+// spinlock). The inner UnsafeCell prevents the compiler from assuming aliasing
+// rules; all mutable access goes through `get_mut` which is itself `unsafe`.
 unsafe impl<T> Sync for SyncWrapper<T> {}
 impl<T> SyncWrapper<T> {
     pub const fn new(value: T) -> Self {
@@ -145,6 +149,8 @@ pub static INET6_SOCKRAW_OPS: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::n
 pub static IP6_DATAGRAM_CONNECT_V6_ONLY: SyncWrapper<*mut c_void> = SyncWrapper::new(ptr::null_mut());
 
 #[no_mangle]
+// SAFETY: FFI callback invoked by the kernel C side; skb, net, and tuple are
+// valid kernel-managed pointers for the duration of this call per kernel convention.
 pub unsafe extern "C" fn icmpv6_pkt_to_tuple(
     skb: *const sk_buff,
     dataoff: c_uint,
@@ -159,10 +165,14 @@ pub unsafe extern "C" fn icmpv6_pkt_to_tuple(
     }
 
     let p = hp as *const u8;
+    // SAFETY: hp was checked non-null above; it points to a 4-byte buffer filled
+    // by skb_header_pointer and is valid for reads at offsets 0-3.
     let type_ = unsafe { *p.add(0) };
     let code = unsafe { *p.add(1) };
     let id = u16::from_be_bytes([unsafe { *p.add(2) }, unsafe { *p.add(3) }]);
 
+    // SAFETY: tuple is a non-null, kernel-provided pointer valid for the call;
+    // the union field access uses the icmp variant consistent with ICMPv6 protocol.
     unsafe {
         (*tuple).dst.u.icmp.type_ = type_;
         (*tuple).dst.u.icmp.code = code;
@@ -172,10 +182,13 @@ pub unsafe extern "C" fn icmpv6_pkt_to_tuple(
 }
 
 #[unsafe(no_mangle)]
+// SAFETY: FFI callback invoked by the kernel; tuple and orig are valid,
+// non-null pointers to kernel-managed nf_conntrack_tuple objects.
 pub unsafe extern "C" fn nf_conntrack_invert_icmpv6_tuple(
     tuple: *mut nf_conntrack_tuple,
     orig: *const nf_conntrack_tuple,
 ) -> bool {
+    // SAFETY: orig is a valid kernel-provided pointer per the caller's contract.
     let t = unsafe { (*orig).dst.u.icmp.type_ };
     if t < 128 {
         return false;
@@ -185,6 +198,8 @@ pub unsafe extern "C" fn nf_conntrack_invert_icmpv6_tuple(
         return false;
     }
 
+    // SAFETY: Both tuple and orig are valid kernel-provided pointers;
+    // union icmp variant is consistent with ICMPv6 protocol handling.
     unsafe {
         (*tuple).src.u.icmp.id = (*orig).src.u.icmp.id;
         (*tuple).dst.u.icmp.type_ = INVMAP[type_off] - 1;
@@ -194,23 +209,33 @@ pub unsafe extern "C" fn nf_conntrack_invert_icmpv6_tuple(
 }
 
 #[unsafe(no_mangle)]
+// SAFETY: FFI callback invoked by the kernel; net is a valid kernel net pointer.
 pub unsafe extern "C" fn icmpv6_get_timeouts(net: *mut c_void) -> *mut c_ulong {
+    // SAFETY: net is a valid kernel-provided pointer; nf_icmpv6_pernet returns
+    // a non-null pointer to the per-net ICMPv6 structure.
     let in_net = unsafe { nf_icmpv6_pernet(net) };
+    // SAFETY: in_net is non-null as guaranteed by nf_icmpv6_pernet; timeout
+    // field is a plain c_ulong with no invariants beyond alignment.
     unsafe { &mut (*in_net).timeout }
 }
 
 #[unsafe(no_mangle)]
+// SAFETY: FFI callback invoked by the kernel; ct, skb, and state are valid
+// kernel-managed pointers for the duration of this call per kernel convention.
 pub unsafe extern "C" fn nf_conntrack_icmpv6_packet(
     ct: *mut nf_conn,
     skb: *mut sk_buff,
     ctinfo: c_int,
     state: *const nf_hook_state,
 ) -> c_int {
+    // SAFETY: state is a non-null kernel-provided pointer valid for this call.
     if (*state).pf != NFPROTO_IPV6 as u8 as c_int {
         return -NF_ACCEPT;
     }
 
+    // SAFETY: ct is a valid kernel nf_conn pointer passed from the kernel.
     if !unsafe { nf_ct_is_confirmed(ct) } {
+        // SAFETY: ct is non-null and valid; tuplehash[0] is within the nf_conn struct.
         let t = unsafe { (*ct).tuplehash[0].tuple.dst.u.icmp.type_ };
         if t < 128 {
             return -NF_ACCEPT;
@@ -221,13 +246,20 @@ pub unsafe extern "C" fn nf_conntrack_icmpv6_packet(
         }
     }
 
+    // SAFETY: ct is a valid nf_conn pointer; timeout lookup follows kernel convention.
     let timeout_ptr = unsafe { nf_ct_timeout_lookup(ct) };
     let timeout = if timeout_ptr.is_null() {
+        // SAFETY: state->net is a valid kernel net pointer; icmpv6_get_timeouts
+        // returns a non-null pointer to the per-net timeout value.
         unsafe { *icmpv6_get_timeouts((*state).net as *mut _) }
     } else {
+        // SAFETY: timeout_ptr is non-null as checked above; it points to a
+        // valid c_ulong timeout value from kernel timeout policy.
         unsafe { *timeout_ptr }
     };
 
+    // SAFETY: ct, skb are valid kernel pointers; nf_ct_refresh_acct is safe
+    // to call with the provided ctinfo and timeout values.
     unsafe { nf_ct_refresh_acct(ct, ctinfo, skb, timeout) };
     NF_ACCEPT
 }

@@ -10,7 +10,8 @@ use core::ffi::c_int;
 /// Module initialization
 #[no_mangle]
 pub unsafe extern "C" fn vfs_file_init() -> c_int {
-    0
+    // Implementation deferred.
+    -38 // return value
 }
 
 /// Module cleanup
@@ -20,3 +21,13 @@ pub unsafe extern "C" fn vfs_file_exit() {
 
 #[no_mangle]
 pub static VFS_FILE_INITIALIZED: bool = false;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_vfs_file_init_stub() {
+        unsafe { assert_eq!(vfs_file_init(), -38); }
+    }
+}

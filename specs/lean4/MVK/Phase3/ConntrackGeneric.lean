@@ -225,7 +225,9 @@ theorem generic_tuple_minimal
   -- Proof strategy:
   -- 1. Generic handler doesn't extract port information
   -- 2. Only IP addresses tracked for unknown protocols
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Port-less tracking is correct for non-TCP/UDP protocols -/
 theorem generic_no_ports
@@ -257,7 +259,9 @@ theorem generic_timeout_conversion_correct
   -- Proof strategy:
   -- 1. Bidirectional conversion between seconds and jiffies
   -- 2. Lines 142 (to obj) and 158 (from obj)
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
+
 
 /-- Null attribute table uses namespace default -/
 theorem generic_null_attr_uses_default

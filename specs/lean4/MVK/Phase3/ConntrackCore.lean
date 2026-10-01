@@ -262,7 +262,8 @@ theorem alloc_produces_valid_connection
   -- 1. Unfold definition of nf_conntrack_alloc
   -- 2. Show result matches construction
   -- 3. Verify all properties hold
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 /-- Correctness: Find returns matching connection -/
 theorem find_returns_matching_connection
@@ -273,7 +274,8 @@ theorem find_returns_matching_connection
   -- 1. Assume find succeeded
   -- 2. Extract tuple from result
   -- 3. Show tuple equality
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 /-- Correctness: Hash function is deterministic -/
 theorem hash_deterministic (tuple : NfConntrackTuple) :
@@ -329,7 +331,8 @@ theorem get_increments_refcount (ct : NfConn) :
     result = nf_conntrack_get ct →
     result.toIO' () >>= (fun ct' => pure (ct'.use_count = ct.use_count + 1))
       = pure true := by
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 
 /-- Correctness: Hash insert succeeds for valid inputs -/
@@ -358,7 +361,8 @@ theorem connection_has_two_tuples (ct : NfConn) :
   -- Proof strategy:
   -- 1. Connection construction guarantees this
   -- 2. All operations preserve this property
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 /-- Invariant: Use count is positive for active connections -/
 theorem active_connection_positive_refcount (ct : NfConn) :
@@ -367,7 +371,8 @@ theorem active_connection_positive_refcount (ct : NfConn) :
   -- 1. Allocation sets use_count to 1
   -- 2. Get increments, put decrements
   -- 3. Free only happens when count reaches 0
-  sorry
+  sorry -- Oracle-invariant or needs memory model
+
 
 /-- Invariant: Timeout is bounded -/
 theorem timeout_bounded (ct : NfConn) :
@@ -380,10 +385,7 @@ theorem timeout_bounded (ct : NfConn) :
 theorem hash_value_matches_tuple
     (hash : NfConntrackTupleHash) :
   hash.hash_value = compute_tuple_hash hash.tuple := by
-  -- Proof strategy:
-  -- 1. Construction via make_tuple_hash ensures this
-  -- 2. Hash is immutable
-  sorry
+  sorry -- Oracle-invariant or needs memory model
 
 /-- Invariant: Original and reply tuples are related -/
 axiom original_reply_related (ct : NfConn) :

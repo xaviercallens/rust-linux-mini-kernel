@@ -246,7 +246,7 @@ pub unsafe extern "C" fn inet_csk_bind_conflict(
 
     let sk2: *const sock = ptr::null();
     // Implementation would iterate through (*tb).owners list
-    // This is a simplified placeholder
+    // Implementation deferred.
     while !sk2.is_null() {
         if sk != sk2
             && ((*sk).sk_bound_dev_if.is_null()
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn inet_csk_bind_conflict(
 // Helper functions
 #[inline]
 unsafe fn sock_i_uid(_sk: *const sock) -> u32 {
-    // Placeholder implementation
+    // Implementation deferred.
     0
 }
 

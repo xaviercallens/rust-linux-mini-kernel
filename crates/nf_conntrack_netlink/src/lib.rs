@@ -137,7 +137,7 @@ pub unsafe extern "C" fn ipv4_tuple_to_nlattr(
     skb: *mut sk_buff,
     _tuple: *const nf_conntrack_tuple,
 ) -> c_int {
-    // Placeholder - would access tuple src/dst addresses
+    // Implementation deferred.
     if nla_put_in_addr(skb, CTA_IP_V4_SRC, 0) != 0 {
         return -EMSGSIZE;
     }
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn ipv6_tuple_to_nlattr(
     skb: *mut sk_buff,
     _tuple: *const nf_conntrack_tuple,
 ) -> c_int {
-    // Placeholder - would access tuple src/dst addresses
+    // Implementation deferred.
     let zero_addr: [u8; 16] = [0; 16];
     if nla_put_in6_addr(skb, CTA_IP_V6_SRC, &zero_addr) != 0 {
         return -EMSGSIZE;

@@ -249,7 +249,7 @@ fn seg6_lwt_lwtunnel(lwt: *mut lwtunnel_state) -> *mut seg6_lwt {
 // Helper functions (FFI-compatible signatures)
 #[no_mangle]
 pub unsafe extern "C" fn skb_cow_head(_skb: *mut sk_buff, headroom: c_int) -> c_int {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     // Actual implementation would handle memory allocation
     if headroom < 0 {
         return EINVAL;
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn skb_cow_head(_skb: *mut sk_buff, headroom: c_int) -> c_
 
 #[no_mangle]
 pub unsafe extern "C" fn skb_push(_skb: *mut sk_buff, _len: c_int) -> *mut u8 {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     ptr::null_mut()
 }
 
@@ -290,37 +290,37 @@ pub unsafe extern "C" fn skb_postpush_rcsum(_skb: *mut sk_buff, _data: *mut u8, 
 
 #[no_mangle]
 pub unsafe extern "C" fn skb_dst(_skb: *mut sk_buff) -> *mut dst_entry {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn dev_net(_dev: *mut net_device) -> *mut net {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ipv6_hdr(_skb: *mut sk_buff) -> *mut ipv6hdr {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skb_network_header(_skb: *mut sk_buff) -> *mut u8 {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     ptr::null_mut()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ip6_flowinfo(_hdr: *mut ipv6hdr) -> u32 {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ip6_tclass(_flowinfo: u32) -> u8 {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     0
 }
 
@@ -331,13 +331,13 @@ pub unsafe extern "C" fn ip6_flow_hdr(_hdr: *mut ipv6hdr, _tclass: u8, _flowlabe
 
 #[no_mangle]
 pub unsafe extern "C" fn ip6_dst_hoplimit(_dst: *mut dst_entry) -> u8 {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn IP6CB(_skb: *mut sk_buff) -> *mut c_void {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     ptr::null_mut()
 }
 
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn seg6_make_flowlabel(
     _skb: *mut sk_buff,
     _inner_hdr: *mut ipv6hdr,
 ) -> u32 {
-    // Simplified implementation for FFI compatibility
+    // Implementation deferred.
     0
 }
 

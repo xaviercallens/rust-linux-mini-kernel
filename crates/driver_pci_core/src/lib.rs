@@ -15,7 +15,8 @@ use core::ffi::c_int;
 /// No preconditions; performs no memory or hardware access.
 #[no_mangle]
 pub unsafe extern "C" fn driver_pci_core_init() -> c_int {
-    0
+    // Implementation deferred.
+    -19 // return value
 }
 
 /// Module cleanup
@@ -183,6 +184,10 @@ pub fn known_gpu_name(vendor_id: u16, device_id: u16) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_driver_pci_core_init_stub() {
+        unsafe { assert_eq!(driver_pci_core_init(), -19); }
+    }
     use super::{known_gpu_name, PciAddress, PciDeviceInfo};
 
     #[test]

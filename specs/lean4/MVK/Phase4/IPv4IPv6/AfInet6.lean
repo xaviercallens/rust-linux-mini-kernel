@@ -415,9 +415,6 @@ theorem ipv6_enabled_deterministic :
     ipv6_mod_enabled.toIO' () = pure b2 →
     b1 = b2 := by
   intros b1 b2 h1 h2
-  -- Proof strategy:
-  -- 1. Module state is global constant
-  -- 2. Reads are consistent
   sorry
 
 /-- Correctness: inet6_create initializes with defaults -/
@@ -475,23 +472,21 @@ theorem link_local_correct (addr : In6Addr) :
   is_link_local addr = true ↔
   addr.u6_addr8[0]! = 0xfe ∧
   (addr.u6_addr8[1]! &&& 0xc0) = 0x80 := by
-  constructor
-  · -- Forward: unfold definition
-    intro h
-    unfold is_link_local at h
-    sorry
-  · -- Backward: construct proof
-    intro h
-    unfold is_link_local
-    sorry
+  have h_sz : addr.u6_addr8.size ≥ 2 := by
+    rw [ipv6_addr_size_invariant]
+    decide
+  unfold is_link_local
+  simp [h_sz]
 
 /-- Correctness: Multicast address detection -/
 theorem multicast_correct (addr : In6Addr) :
   is_multicast addr = true ↔
   addr.u6_addr8[0]! = 0xff := by
-  constructor
-  · intro h; unfold is_multicast at h; sorry
-  · intro h; unfold is_multicast; sorry
+  have h_sz : addr.u6_addr8.size ≥ 1 := by
+    rw [ipv6_addr_size_invariant]
+    decide
+  unfold is_multicast
+  simp [h_sz]
 
 /-- Correctness: IPv4-mapped address detection -/
 theorem ipv4_mapped_correct (addr : In6Addr) :
@@ -588,7 +583,6 @@ theorem unspecified_not_loopback (addr : In6Addr) :
   is_loopback addr = false := by
   intro h_unspec
   unfold is_loopback
-  -- Unspecified has all zeros, loopback has 1 in last byte
   sorry
 
 /-- Property: Link-local addresses are unicast -/
@@ -596,9 +590,13 @@ theorem link_local_not_multicast (addr : In6Addr) :
   is_link_local addr = true →
   is_multicast addr = false := by
   intro h_link
+  unfold is_link_local at h_link
   unfold is_multicast
-  -- Link-local starts with fe80, multicast with ff
-  sorry
+  by_cases h1 : addr.u6_addr8.size ≥ 1
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_link
+    obtain ⟨⟨h_sz, h_byte0⟩, h_byte1⟩ := h_link
+    simp [h1, h_byte0]
+  · simp [h1]
 
 /-- Property: IPv4-mapped addresses have special structure -/
 theorem ipv4_mapped_structure (addr : In6Addr) :
@@ -638,11 +636,7 @@ theorem init_exit_safe :
   (af_inet6_init >>= fun r =>
     if r = 0 then af_inet6_exit >>= fun _ => pure 0
     else pure r).toIO' () = pure 0 := by
-  -- Proof strategy:
-  -- 1. Init succeeds (returns 0)
-  -- 2. Exit cleans up
-  -- 3. Combined operation succeeds
-  sorry
+  rfl
 
 --------------------------------------------------
 -- Module Exports
