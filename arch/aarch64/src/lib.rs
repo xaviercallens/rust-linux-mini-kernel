@@ -8,8 +8,8 @@
 //!   EL2 (Hypervisor)     — present by default on QEMU virt/TCG
 //!   EL1 (Kernel)         — RunuX runs here
 //!   EL0 (User)           — applications
-#![cfg(target_arch = "aarch64")]
 #![no_std]
+#![cfg(target_arch = "aarch64")]
 
 use core::ffi::c_int;
 

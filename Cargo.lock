@@ -516,6 +516,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "energy_scheduler"
+version = "0.1.0"
+dependencies = [
+ "kernel_types",
+]
+
+[[package]]
 name = "esp4"
 version = "10.7.0"
 dependencies = [
@@ -1148,6 +1155,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "laya_firewall"
+version = "0.1.0"
+dependencies = [
+ "kernel_types",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.186"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1271,6 +1285,10 @@ dependencies = [
  "kernel_types",
  "libc",
 ]
+
+[[package]]
+name = "net_ici"
+version = "10.7.0"
 
 [[package]]
 name = "netfilter"
@@ -2327,6 +2345,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "t_ring"
+version = "10.7.0"
+
+[[package]]
 name = "taskstats"
 version = "0.4.0"
 dependencies = [
@@ -2421,6 +2443,10 @@ dependencies = [
  "kernel_types",
  "libc",
 ]
+
+[[package]]
+name = "tpu_vma"
+version = "10.7.0"
 
 [[package]]
 name = "tunnel6"

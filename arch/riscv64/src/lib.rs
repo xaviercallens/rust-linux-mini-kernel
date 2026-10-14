@@ -11,8 +11,8 @@
 //!   M-mode (Machine)    — firmware (OpenSBI)
 //!   S-mode (Supervisor) — kernel (RunuX)
 //!   U-mode (User)       — applications
-#![cfg(target_arch = "riscv64")]
 #![no_std]
+#![cfg(target_arch = "riscv64")]
 #![allow(unused)]
 
 use core::ffi::c_int;

@@ -207,6 +207,8 @@ members = [
     "crates/gpu_scheduler",
     "crates/gpu_gds",
     "crates/quantum_ltn",
+    "crates/laya_firewall",
+    "crates/energy_scheduler",
 ]
 
 [workspace.package]

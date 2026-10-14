@@ -104,3 +104,29 @@ Tiering follows the existing model: T1 (Haiku) for load-harness plumbing and mec
 - It does not claim RunuX is currently vulnerable to any specific AI-agent exploit — no such exploit was attempted or found. It claims the *evidence needed to say it's resistant doesn't exist yet*, which is a narrower and checkable statement.
 - It does not propose replacing the existing 40 REQ-RCD requirements or their Lean proofs. It proposes measuring them under a harder adversary model and adding a small number of structural gaps (CFI, signed manifests, timing uniformity) that pattern-based detection cannot close by construction.
 - It does not assume "AI agent attacker" requires new cryptography or a new architecture — the existing pessimistic-multi-gate design is the right shape; the gap is evidence and a few specific extensions, not a redesign.
+
+---
+
+## 8. RunuX-GWAYA Evolution: The Zero-Trust, AI-Native Kernel (Architectural Proposal)
+
+**Status:** ARCHITECTURAL PROPOSAL RECORDED — NOT YET IMPLEMENTED.  
+**Reference Document:** See verbatim proposal at [`RUNUX_GWAYA_AI_NATIVE_KERNEL.md`](./RUNUX_GWAYA_AI_NATIVE_KERNEL.md) (and root `docs/proposals/RUNUX_GWAYA_AI_NATIVE_KERNEL.md`).
+
+Building on the GWAYA Compound AI System, Laya-LoRA semantic gatekeeper, and Cyber-Physical (v5) manuscripts, the RunuX-GWAYA architecture formalizes the evolution into a Zero-Trust, AI-Native Operating System:
+
+1. **Edge-Native Laya-LoRA Semantic Firewall (System 1)**:
+   - Quantized 149M INT8 ONNX payload (~150MB) embedded at Ring 0 / eBPF boundary.
+   - Microsecond (<50ms) intent evaluation on high-privilege requests (`execve`, socket bindings).
+   - Strict `seccomp-bpf` FFI isolation boundary around the ONNX C-runtime.
+2. **Split Conformal Routing ($1 - \alpha = 0.95$)**:
+   - $\mathcal{C}(x) = \{\text{BLOCK}\}$: Energy barrier ($E = 10^6$), instant `EPERM` drop, agent quarantine.
+   - $\mathcal{C}(x) = \{\text{PASS}\}$: Zero-delay fast-path execution.
+   - $\mathcal{C}(x) = \{\text{PASS, BLOCK}\}$: Escalation to System 2 MCTS sandbox (Qwen3.8-27B) safe simulation.
+3. **Cyber-Physical Thermodynamic Defense**:
+   - Intel RAPL 5-sample trimmed-mean OS scheduler to filter non-deterministic OS spikes.
+   - Formal Lean 4 mechanical kill-switch (`cpu_energy_bounded` invariant) enforcing preemptive `SIGKILL` at $E > 10^6 \mu\text{J}$.
+4. **Agentic Swarm Runtime Optimization**:
+   - Thread-Safe Agent Singleton Memory Management (Double-Checked Locking at IPC/VMA layer, zero-copy VMA) to prevent context duplication and cache thrashing.
+   - Microsecond `spawn_ephemeral_sandbox()` syscall with $\mathcal{O}(1)$ queue complexity and UCB1 degenerate tree guards.
+5. **Continuous Autopoiesis**:
+   - 20-dataset multidisciplinary curriculum PRMs, ChromaDB LTM trace logging, and System 2 idle-cycle synthesis with formal Lean 4 hot-patch verification.
