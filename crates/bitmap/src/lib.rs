@@ -16,7 +16,11 @@ pub struct BitmapDescriptor {
 
 impl BitmapDescriptor {
     pub const fn new(bits_count: u64, flags: u32) -> Self {
-        Self { bits_count, flags, active: true }
+        Self {
+            bits_count,
+            flags,
+            active: true,
+        }
     }
 
     pub fn is_aligned(&self) -> bool {
@@ -115,17 +119,23 @@ impl<const WORDS: usize> KernelBitmap<WORDS> {
     }
 }
 
-/// Module initialization
+/// Module initialization.
+///
+/// # Safety
+/// Must be called from kernel module initialization context with no concurrent
+/// teardown of the bitmap subsystem.
 #[no_mangle]
 pub unsafe extern "C" fn bitmap_init() -> c_int {
-    let _ret = 0;
-    _ret
+    0
 }
 
-/// Module cleanup
+/// Module cleanup.
+///
+/// # Safety
+/// Must be called once during kernel module teardown after all bitmap users
+/// have stopped.
 #[no_mangle]
-pub unsafe extern "C" fn bitmap_exit() {
-}
+pub unsafe extern "C" fn bitmap_exit() {}
 
 #[no_mangle]
 pub static BITMAP_INITIALIZED: bool = false;
